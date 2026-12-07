@@ -1,21 +1,68 @@
-/* Todo en su Sitio: objetos sobre tarjetas, tapados más oscuros, cestas de mimbre arriba y la bandeja abajo */
+/* Todo en su Sitio: la habitación dibujada detrás, los objetos tirados por ella, cestas en la pared y la bandeja abajo */
 .board svg { width: 100%; height: 100%; display: block; touch-action: manipulation; overflow: visible }
-.tile { cursor: pointer }
-.tile .side, .tt .side { fill: color-mix(in srgb, var(--t2) 40%, #6b4a3a) }
-.tile .face, .tt .face { fill: #FFF8EC; stroke: color-mix(in srgb, var(--ink) 25%, transparent); stroke-width: .05 }
-.tile.cov { cursor: default }
-.tile .shade { fill: rgba(40, 22, 10, .45); pointer-events: none }
+#room { clip-path: inset(0 round 17px);
+  --wall: color-mix(in srgb, var(--t1) 70%, #FFF8EE); --wall2: color-mix(in srgb, var(--t2) 16%, var(--wall));
+  --floor: color-mix(in srgb, var(--t2) 22%, #D9B184); --floor2: color-mix(in srgb, #5A3A20 14%, var(--floor));
+  --fab: color-mix(in srgb, var(--t2) 78%, #fff); --fab2: color-mix(in srgb, var(--t2) 28%, #FFF6EA);
+  --ol: #5A3925; --sky: #BFE4F6; --nite: 0; --lit: 0 }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) #room { --ol: #1A1020; --sky: #22305C; --nite: .45; --lit: 1 } }
+:root[data-theme="dark"] #room { --ol: #1A1020; --sky: #22305C; --nite: .45; --lit: 1 }
+
+/* escena: trazo de lápiz marrón, colores planos; no recibe toques */
+.scn { pointer-events: none }
+.scn * { stroke: var(--ol); stroke-width: .045; stroke-linejoin: round; stroke-linecap: round }
+.scn .ns, .scn rect[fill^="url"] { stroke: none }
+.scn rect[fill^="#"] { stroke-width: .03 }
+.scn .wl { fill: var(--wall) } .scn .wl2 { fill: var(--wall2) } .scn .fl { fill: var(--floor) } .scn .fl2 { fill: var(--floor2) }
+.scn .gr { fill: none; stroke: color-mix(in srgb, var(--ol) 30%, transparent) } .scn .gr2 { fill: none; stroke: #4C8C40; stroke-width: .06 }
+.scn .wd { fill: #B97A47 } .scn .wdd { fill: #8A5530 } .scn .wdl { fill: #DDAA6E } .scn .dk { fill: #4A3428 }
+.scn .fb { fill: var(--fab) } .scn .fb2 { fill: var(--fab2) } .scn .cr { fill: #FFF5E4 } .scn .wh { fill: #fff }
+.scn .sk { fill: var(--sky) } .scn .lf { fill: #6CB25A } .scn .lf2 { fill: #4C8C40 } .scn .pt { fill: #D77B4C } .scn .mt { fill: #B7C0C7 }
+.scn .gd { fill: #E9B949 } .scn .rd { fill: #D9534F } .scn .bl { fill: #5B8FD0 } .scn .or { fill: #F08A24 }
+.scn .ln { fill: none } .scn .thick { stroke-width: .14 } .scn .wdline { stroke: #8A5530 } .scn .rdline { stroke: #D9534F } .scn .metal { stroke: #8D979E }
+.scn .fringe { stroke: var(--fab2); stroke-width: .08 } .scn .dash { stroke-dasharray: .25 .2; fill: none }
+.scn .zz { fill: none; stroke: var(--fab); stroke-width: .1 } .scn .zz2 { fill: none; stroke-width: .05 }
+.scn .ck { fill: color-mix(in srgb, var(--t2) 55%, transparent) } .scn .ckb { fill: #FFF8EE }
+.scn .cat { fill: var(--cat) } .scn .catt { fill: none; stroke: var(--cat); stroke-width: .2 } .scn .catd { stroke: color-mix(in srgb, var(--cat) 60%, #000) }
+.scn .bar { fill: none; stroke: #FFF5E4; stroke-width: .12 } .scn .mirror { fill: #DDEFF7 } .scn .brick { fill: #B0715A }
+.scn .fire { fill: #FF9A3D } .scn .cb { fill: #C8925A } .scn .cb2 { fill: #B07A46 } .scn .tp { fill: #E9C46A }
+.scn .roof { fill: #6E4A33 } .scn .cobweb { stroke: #fff; stroke-opacity: .7 } .scn .hill { fill: color-mix(in srgb, var(--t1) 50%, #6CB25A) }
+.scn .bloom { fill: #F7D6E4 } .scn .bloom2 { fill: #fff }
+.scn .sun { fill: #FFD54F } .scn .cloud { fill: #fff; opacity: .9 } .scn .moon { fill: #FFF3C4 } .scn .star { fill: #fff }
+.scn .gl { fill: #FFE9A8 }
+.scn .beam { fill: #FFF4C8; opacity: calc(.35 - var(--lit) * .25) }
+.scn .day { opacity: calc(1 - var(--lit)) }
+.scn .nite { fill: #0E0820; opacity: var(--nite) }
+.scn .lit { opacity: var(--lit) } .scn .glow { fill: url(#o-glow) }
+
+/* objetos: el dibujo con sombra; la celda entera responde al dedo */
+.it { cursor: pointer }
+.it > :not(.hit) { pointer-events: none }
+.hit { fill: transparent; pointer-events: all }
+.shd { fill: rgba(60, 30, 10, .25) }
+.it.cov { cursor: default }
 .sym * { fill: var(--c); stroke: #3B2A20; stroke-width: 1.2; stroke-linejoin: round; stroke-linecap: round }
 .sym .k { fill: none; stroke: rgba(255, 255, 255, .85) } .sym .k.b { stroke: #3B2A20; stroke-width: 2.2 }
 .sym .h, .sym .h * { fill: #3B2A20; stroke: none }
 .sym .w { fill: #fff } .sym .n { stroke: none } .sym .wd { fill: #E3B77A } .sym .pk { fill: #F4A3B5 } .sym .g { fill: #6AAE4F }
-.tile .sheet { fill: #F2F5FA; stroke: #9AA8BF; stroke-width: .05 } .tile .fold { fill: none; stroke: #B8C3D6; stroke-width: .05 }
-.tile .box { fill: #C8925A; stroke: #7a5230; stroke-width: .05 } .tile .lid { fill: #B07A46; stroke: #7a5230; stroke-width: .05 } .tile .tape { fill: #E9C46A }
-.plank { fill: #8B5A2B }
+/* tapado: más oscuro y apagado, debajo de lo que lo tapa */
+.it.cov .sym * { fill: color-mix(in srgb, var(--c) 45%, #2B1A10) } .it.cov .sym .w, .it.cov .sym .wd, .it.cov .sym .pk { fill: #7D7068 }
+.it.cov .sym .k { stroke: rgba(255, 255, 255, .35) } .it.cov .shd { fill: rgba(30, 15, 5, .35) }
+.it .sheet { fill: #F2F5FA; stroke: #8C9AB3; stroke-width: .05 } .it .fold { fill: none; stroke: #B0BCD0; stroke-width: .05 }
+.it.cov .sheet { fill: #AEB6C4 }
+.it .box { fill: #C8925A; stroke: #6E4A2A; stroke-width: .05 } .it .lid { fill: #B07A46; stroke: #6E4A2A; stroke-width: .05 }
+.it .flap { fill: none; stroke: #6E4A2A; stroke-width: .05 } .it .tape { fill: #E9C46A }
+.it .halo { fill: none; stroke: #FFD43B; stroke-width: .12; stroke-dasharray: .3 .2; animation: halo 1.4s ease-out 2 forwards }
+@keyframes halo { 0% { opacity: 1 } 100% { opacity: 0 } }
+
 .basket .wick { fill: #D9A65E; stroke: #8B5A2B; stroke-width: .08; stroke-linejoin: round }
 .basket .weave, .basket .handle { fill: none; stroke: #8B5A2B; stroke-width: .08; stroke-linecap: round }
 .basket .label { fill: #FFF8EC; stroke: #8B5A2B; stroke-width: .06 }
 .basket .cnt { font: 800 13px Nunito, sans-serif; fill: #4e2f12 }
-.bempty { fill: none; stroke: color-mix(in srgb, var(--ink) 25%, transparent); stroke-width: .06; stroke-dasharray: .25 .2 }
-.tray { fill: color-mix(in srgb, var(--t1) 30%, var(--cell)); stroke: color-mix(in srgb, var(--t2) 50%, #6b4a3a); stroke-width: .08 }
-.slot { fill: color-mix(in srgb, var(--ink) 8%, transparent) }
+.bempty { fill: color-mix(in srgb, #FFF8EC 30%, transparent); stroke: #8B5A2B; stroke-width: .06; stroke-dasharray: .25 .2 }
+/* bandeja: un banco de madera con huecos */
+.tray { fill: #A86E3E; stroke: #6E4A2A; stroke-width: .08 } .trayedge { stroke: #6E4A2A; stroke-width: .08 }
+.slot { fill: #7E5230; stroke: #5C3A20; stroke-width: .05 }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .it:not(.cov) .sheet { fill: #C9CFDA } }
+:root[data-theme="dark"] .it:not(.cov) .sheet { fill: #C9CFDA }
+.scn .soil { fill: #8A5A3B }

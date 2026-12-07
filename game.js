@@ -1,60 +1,210 @@
-// Todo en su Sitio: habitación, cestas, bandeja y animaciones. Las reglas están en engine.js; el armazón (shell.js) pone el resto.
+// Todo en su Sitio: la habitación dibujada, los objetos tirados por ella, cestas, bandeja y animaciones.
+// Las reglas están en engine.js; el armazón (shell.js) pone el resto.
 const GAME = (() => {
 const NS = 'http://www.w3.org/2000/svg';
-const SHEET = '<path class="sheet" d="M.2 1.85C.28 .8 .5 .26 1 .26S1.72 .8 1.8 1.85Q1.5 1.68 1.3 1.86Q1 1.68 .7 1.86Q.5 1.68 .2 1.85z"/><path class="fold" d="M.78 .6Q.66 1.2 .58 1.7M1.22 .6Q1.34 1.2 1.42 1.7"/>';
-const BOX = '<rect class="box" x=".28" y=".62" width="1.44" height="1.18" rx=".06"/><rect class="lid" x=".2" y=".5" width="1.6" height=".3" rx=".05"/><rect class="tape" x=".9" y=".5" width=".2" height="1.3"/>';
-const DZ = .14, SLOT = 2.1, BW = 4.4, BH = 3.6; // cada capa se dibuja un poco más arriba, para que se note el montón
-let st, svgEl, colors = [], hist = [], undos = 0, usedUndo = false, busy = false, run = 0, L = null;
+// Unidades del dibujo = las del motor: la habitación mide RW×RH y cada objeto ocupa una celda de 2×2 (su zona de toque).
+// El dibujo mide 1,6–1,72 y se mueve como mucho ±0,06: lo que tapa a otro (a 1 o menos) siempre se solapa con él y lo que
+// no lo tapa (a 2 o más) nunca se toca. Arriba, una tira de cestas; abajo, la bandeja; todo lo demás es la habitación.
+const SLOT = 2.1, BW = 4.4, BH = 2.5, TH = 2.4, JIT = .06;
+let st, svgEl, dynEl, colors = [], hist = [], undos = 0, usedUndo = false, busy = false, run = 0, L = null, look = [], flash = -1, down = null;
 
 function place() {
-  const xs = st.items.map(t => t.x), ys = st.items.map(t => t.y), bw = Math.max(...xs) + 2, bh = Math.max(...ys) + 2, top = DZ * Math.max(...st.items.map(t => t.z));
-  const tw = st.cap * SLOT + .4, kw = st.slots.length * BW, th = 2.7, W = Math.max(bw, tw, kw) + .4, H = BH + .5 + bh + top + 1 + th;
-  const box = svgEl.getBoundingClientRect(), A = box.height / box.width || 1.4, vw = Math.max(W, H / A), vh = vw * A;
+  const tw = st.cap * SLOT + .4, kw = st.slots.length * BW, H = BH + RH + TH;
+  const box = svgEl.getBoundingClientRect(), A = box.height / box.width || 1.4, vw = Math.max(RW, kw + .2, H / A), vh = vw * A;
   svgEl.setAttribute('viewBox', `0 0 ${vw} ${vh}`);
-  L = { kx: (vw - kw) / 2, bx: (vw - bw) / 2, by: BH + .5 + top + (vh - th - 1 - BH - .5 - bh - top) / 2, tx: (vw - tw) / 2, ty: vh - th };
+  L = { vw, vh, kx: (vw - kw) / 2, rx: (vw - RW) / 2, ry: BH + (vh - H) * .7, tx: (vw - tw) / 2, ty: vh - TH, pn: [0, 0] };
+  st.items.forEach(t => { if (t.pile >= 0) L.pn[t.pile]++ });
 }
-const posOf = i => { const t = st.items[i]; return [L.bx + t.x, L.by + t.y - t.z * DZ] };
-const slotPos = k => [L.tx + .2 + k * SLOT + .05, L.ty + .35];
-const basketPos = s => [L.kx + s * BW + (BW - 2) / 2, .6];
-const symbol = (t, x = 1, y = 1, sc = .068) => `<g class="sym" transform="translate(${x} ${y}) scale(${sc}) translate(-12 -12)" style="--c:${colors[t % colors.length]}">${ITEM_SVG[t]}</g>`;
-function itemSVG(i, x, y, board = true) {
-  const t = st.items[i], cov = board && covered(st, i), shut = board && boxShut(st, i), up = !board || faceUp(st, i);
-  return `<g class="${board ? 'tile' : 'tt'}${cov ? ' cov' : ''}" ${board ? `data-i="${i}"` : ''} transform="translate(${x} ${y})">` +
-    `<rect class="side" x=".06" y=".22" width="1.88" height="1.84" rx=".5"/><rect class="face" x=".06" y=".06" width="1.88" height="1.84" rx=".5"/>` +
-    (up ? symbol(t.t) : shut ? BOX : SHEET) + (cov ? '<rect class="shade" x=".06" y=".06" width="1.88" height="2" rx=".5"/>' : '') + '</g>';
+// estante: el de delante en su sitio y los de detrás asomando a su derecha
+const backOf = i => { const t = st.items[i]; return t.pile >= 0 ? L.pn[t.pile] - 1 - t.z : 0 };
+const cellOf = i => [L.rx + st.items[i].x, L.ry + st.items[i].y];
+function posOf(i) { const [x, y] = cellOf(i), v = look[i], b = backOf(i); return b ? [x + .3 * b, y - .05 * b] : [x + v.jx, y + v.jy] }
+const sizeOf = i => 24 * look[i].sc * (backOf(i) ? .9 : 1);
+const slotPos = k => [L.tx + .2 + k * SLOT + .05, L.ty + .2];
+const basketPos = s => [L.kx + s * BW + (BW - 2) / 2, -.1];
+const symbol = (t, sc = .07, rot = 0) => `<g class="sym" transform="translate(1 1) rotate(${rot}) scale(${sc}) translate(-12 -12)" style="--c:${colors[t % colors.length]}">${ITEM_SVG[t]}</g>`;
+// sábana: tela que cae sobre el montón; caja: cartón cerrado con cinta
+const SHEET = '<path class="sheet" d="M-.15 1.9C0 .9 .2 .05 1 .05S2 .9 2.15 1.9Q1.8 1.7 1.5 1.92Q1.2 1.7 1 1.92Q.7 1.7 .45 1.92Q.15 1.7-.15 1.9z"/><path class="fold" d="M.7 .4Q.5 1.1 .45 1.8M1.3 .4Q1.5 1.1 1.55 1.8M1 .3V1.8"/>';
+const BOX = '<path class="box" d="M.2 .75h1.6v1.1H.2z"/><path class="lid" d="M.12 .55h1.76v.3H.12z"/><path class="flap" d="M.2 .55L.5 .25H1.5L1.8 .55"/><rect class="tape" x=".92" y=".45" width=".16" height="1.4"/>';
+function objSVG(i, x, y, board = true) {
+  const t = st.items[i], v = look[i], cov = board && covered(st, i), shut = board && boxShut(st, i), up = !board || faceUp(st, i);
+  const sc = board ? v.sc * (backOf(i) ? .9 : 1) : .07, rot = board ? v.rot : 0;
+  const [dx, dy] = board ? posOf(i).map((v, k) => n2(v - cellOf(i)[k])) : [0, 0];
+  return `<g class="${board ? 'it' : 'tt'}${cov ? ' cov' : ''}${board && i === flash ? ' back' : ''}" ${board ? `data-i="${i}"` : ''} transform="translate(${n2(x)} ${n2(y)})">` +
+    (board ? '<rect class="hit" width="2" height="2"/>' : '') + (board && i === flash ? '<circle class="halo" cx="1" cy="1" r="1.05"/>' : '') +
+    `<g transform="translate(${dx} ${dy})"><ellipse class="shd" cx="1" cy="1.72" rx=".74" ry=".2"/>` + (up ? symbol(t.t, sc, rot) : `<g transform="rotate(${rot / 2} 1 1)">${shut ? BOX : SHEET}</g>`) + '</g></g>';
 }
-// cesta: mimbre con una etiqueta que enseña lo que pide y cuántos lleva
+// cesta: mimbre colgada de la barra, con una etiqueta que enseña lo que pide y cuántos lleva (cabe en BH)
 function basketSVG(s) {
-  const b = st.slots[s], x = L.kx + s * BW + .2, w = BW - .4;
-  if (!b) return `<rect class="bempty" x="${x}" y=".3" width="${w}" height="${BH - .4}" rx=".5"/>`;
-  const two = b.k.length > 1, icons = b.k.map((t, j) => symbol(t, x + w / 2 + (two ? (j ? .85 : -.85) : 0), 1.25, two ? .06 : .075)).join('');
-  return `<g class="basket${b.got ? ' fed' : ''}"><path class="wick" d="M${x} 1.9h${w}l-.45 ${BH - 2.1}h-${w - .9}z"/>` +
-    `<path class="weave" d="M${x + .3} 2.45h${w - .6}"/><path class="handle" d="M${x + .5} 1.9q${w / 2 - .5} -2 ${w - 1} 0"/>` +
-    `<rect class="label" x="${x + .35}" y=".3" width="${w - .7}" height="1.9" rx=".5"/>${icons}` +
-    `<g transform="translate(${x + w / 2} ${BH - .32}) scale(.05)"><text class="cnt" text-anchor="middle">${b.got}/${b.n}</text></g></g>`;
+  const b = st.slots[s], x = L.kx + s * BW + .15, w = BW - .3;
+  if (!b) return `<rect class="bempty" x="${x}" y=".15" width="${w}" height="${BH - .25}" rx=".4"/>`;
+  const two = b.k.length > 1, icons = b.k.map((t, j) => `<g transform="translate(${x + w / 2 + (two ? (j ? .75 : -.75) : 0) - 1} -.18)">${symbol(t, two ? .055 : .062)}</g>`).join('');
+  return `<g class="basket${b.got ? ' fed' : ''}"><path class="wick" d="M${x} 1.05h${w}l-.35 ${BH - 1.1}h-${w - .7}z"/><path class="weave" d="M${x + .2} 1.55h${w - .4}"/>` +
+    `<rect class="label" x="${x + .3}" y=".05" width="${w - .6}" height="1.45" rx=".4"/>${icons}` +
+    `<g transform="translate(${x + w / 2} ${BH - .2}) scale(.042)"><text class="cnt" text-anchor="middle">${b.got}/${b.n}</text></g></g>`;
 }
 // hide = objeto que aún va volando
 function draw(hide = -1) {
   const order = st.items.map((_, i) => i).filter(i => !st.items[i].gone).sort((a, b) => st.items[a].z - st.items[b].z || st.items[a].y - st.items[b].y || st.items[a].x - st.items[b].x);
-  const piles = [...new Set(st.items.filter(t => t.pile >= 0).map(t => t.x + ',' + t.y))].map(k => k.split(',').map(Number));
-  svgEl.innerHTML = st.slots.map((_, s) => basketSVG(s)).join('') +
-    piles.map(([x, y]) => `<rect class="plank" x="${L.bx + x - .3}" y="${L.by + y + 2}" width="2.6" height=".3" rx=".1"/>`).join('') +
-    order.map(i => itemSVG(i, ...posOf(i))).join('') +
-    `<rect class="tray" x="${L.tx}" y="${L.ty}" width="${st.cap * SLOT + .4}" height="2.7" rx=".5"/>` +
-    Array.from({ length: st.cap }, (_, k) => `<rect class="slot" x="${slotPos(k)[0]}" y="${slotPos(k)[1]}" width="2" height="2" rx=".5"/>`).join('') +
-    st.tray.map((i, k) => i === hide ? '' : itemSVG(i, ...slotPos(k), false)).join('');
+  dynEl.innerHTML = order.map(i => objSVG(i, ...cellOf(i))).join('') + st.slots.map((_, s) => basketSVG(s)).join('') +
+    `<rect class="tray" x="${L.tx}" y="${L.ty}" width="${st.cap * SLOT + .4}" height="${TH}" rx=".4"/>` +
+    Array.from({ length: st.cap }, (_, k) => `<rect class="slot" x="${slotPos(k)[0]}" y="${slotPos(k)[1]}" width="2" height="2" rx=".4"/>`).join('') +
+    st.tray.map((i, k) => i === hide ? '' : objSVG(i, ...slotPos(k), false)).join('');
 }
+// lo que ve uitest.js: zona de toque y dibujo de cada objeto que queda, en unidades del viewBox
+const view = () => ({ vw: L.vw, vh: L.vh, items: st.items.map((t, i) => {
+  if (t.gone) return null; const [x, y] = posOf(i), s = sizeOf(i);
+  return { hit: [...cellOf(i), 2, 2], box: [x + 1 - s / 2, y + 1 - s / 2, s, s] } }) });
+
+// ---------- la habitación: se dibuja una vez por nivel, detrás de todo ----------
+const n2 = v => Math.round(v * 100) / 100;
+const rc = (c, x, y, w, h, r = .06) => `<rect class="${c}" x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(h)}" rx="${r}"/>`;
+const el = (c, x, y, rx, ry = rx) => `<ellipse class="${c}" cx="${n2(x)}" cy="${n2(y)}" rx="${n2(rx)}" ry="${n2(ry)}"/>`;
+const pa = (c, d) => `<path class="${c}" d="${d}"/>`;
+const at = (x, y, s, g, flip) => `<g transform="translate(${n2(x)} ${n2(y)}) scale(${flip ? -s : s} ${s})">${g}</g>`;
+const BOOKC = ['#C8553D', '#3D6FB6', '#E0A030', '#5E9E5A', '#8E5BA8', '#2E8C8C', '#D27AA0', '#7A5230', '#E9E2D0'];
+const DEFS = '<defs>' +
+  '<pattern id="o-str" width="1.4" height="1" patternUnits="userSpaceOnUse"><rect class="wl2 ns" width=".5" height="1"/><rect class="wl2 ns" x=".7" width=".08" height="1"/></pattern>' +
+  '<pattern id="o-dot" width="1.4" height="1.4" patternUnits="userSpaceOnUse"><path class="wl2 ns" d="M.35 .2l.13 .15-.13 .15-.13-.15zM1.05 .9l.13 .15-.13 .15-.13-.15z"/></pattern>' +
+  '<pattern id="o-tile" width="1.1" height="1.1" patternUnits="userSpaceOnUse"><rect class="wl2 ns" x=".05" y=".05" width="1" height="1" rx=".12"/></pattern>' +
+  '<pattern id="o-brk" width="2" height="1" patternUnits="userSpaceOnUse"><path class="gr" d="M0 .5H2M0 1H2M.5 0V.5M1.5 .5V1"/></pattern>' +
+  '<pattern id="o-pnl" width="1.6" height="4" patternUnits="userSpaceOnUse"><path class="gr" d="M.02 0V4"/><circle class="gr" cx=".3" cy="2" r=".04"/></pattern>' +
+  '<pattern id="o-pln" width="6" height="1.8" patternUnits="userSpaceOnUse"><path class="gr" d="M0 .9H6M0 1.8H6M2.3 0V.9M5.1 .9V1.8M.8 .9V1.8"/></pattern>' +
+  '<pattern id="o-chk" width="2.4" height="2.4" patternUnits="userSpaceOnUse"><rect class="fl2 ns" width="1.2" height="1.2"/><rect class="fl2 ns" x="1.2" y="1.2" width="1.2" height="1.2"/></pattern>' +
+  '<pattern id="o-sml" width="1.2" height="1.2" patternUnits="userSpaceOnUse"><rect class="fl2 ns" width=".6" height=".6"/><rect class="fl2 ns" x=".6" y=".6" width=".6" height=".6"/></pattern>' +
+  '<pattern id="o-gras" width="1.7" height="1.3" patternUnits="userSpaceOnUse"><path class="gr2" d="M.3 1l.08-.3.08.3M1.1 .45l.08-.3.08.3"/></pattern>' +
+  '<pattern id="o-ck" width=".9" height=".9" patternUnits="userSpaceOnUse"><rect class="ckb ns" width=".9" height=".9"/><rect class="ck ns" width=".45" height=".9"/><rect class="ck ns" width=".9" height=".45"/></pattern>' +
+  '<pattern id="o-zig" width="1" height=".7" patternUnits="userSpaceOnUse"><path class="zz" d="M0 .5L.25 .2L.5 .5L.75 .2L1 .5"/></pattern>' +
+  '<radialGradient id="o-glow"><stop offset="0" stop-color="#FFE3A0" stop-opacity=".7"/><stop offset="1" stop-color="#FFE3A0" stop-opacity="0"/></radialGradient></defs>';
+
+// piezas sueltas en coordenadas propias (origen abajo en el centro, 1 = media celda)
+const P = {
+  plant: '<path class="pt" d="M-.42 0L-.52-.75H.52L.42 0Z"/><rect class="pt" x="-.6" y="-.92" width="1.2" height=".24" rx=".06"/><path class="lf" d="M0-.9Q-1.1-1.4-1-2.3Q-.2-1.9 0-.9ZM0-.9Q1.1-1.4 1-2.3Q.2-1.9 0-.9Z"/><path class="lf2" d="M0-.9Q-.4-2.1 0-3Q.4-2.1 0-.9Z"/>',
+  fern: '<path class="pt" d="M-.5 0L-.6-.9H.6L.5 0Z"/><path class="lf" d="M0-.9Q-1.6-1.3-1.9-.6M0-.9Q-1.2-2-1.2-2.6M0-.9Q.2-2.4.4-2.9M0-.9Q1.3-1.8 1.7-2.2M0-.9Q1.5-1.1 1.9-.5"/>',
+  lamp: '<ellipse class="mt" rx=".45" ry=".1"/><rect class="mt" x="-.05" y="-3" width=".1" height="3"/><path class="fb2" d="M-.62-2.9L-.36-3.85H.36L.62-2.9Z"/>',
+  chair: '<rect class="wdd" x="-.6" y="-.9" width=".13" height=".9"/><rect class="wdd" x=".47" y="-.9" width=".13" height=".9"/><rect class="wd" x="-.55" y="-2.35" width="1.1" height="1.25" rx=".14"/><path class="ln" d="M-.2-2.2v1M.2-2.2v1"/><rect class="wdl" x="-.68" y="-1.15" width="1.36" height=".3" rx=".08"/>',
+  cat: '<ellipse class="fb" cy=".05" rx="1.1" ry=".32"/><ellipse class="cat" cy="-.3" rx=".75" ry=".42"/><path class="cat" d="M-.86-.5L-.82-.86L-.6-.62ZM-.48-.62L-.36-.9L-.28-.56Z"/><circle class="cat" cx="-.6" cy="-.36" r=".32"/>' +
+    '<path class="ln catd" d="M.1-.68q.12 .2 0 .4M.38-.66q.12 .2 0 .38"/><path class="ln" d="M-.76-.36q.07 .06 .14 0M-.56-.36q.07 .06 .14 0"/><path class="catt" d="M.7-.2Q1 .1 .3 .08Q-.2 .08-.35 0"/><path class="zz2" d="M.4-1.1h.22l-.22 .22h.22M.75-1.45h.16l-.16 .16h.16"/>',
+  clock: '<circle class="wdl" r=".75"/><circle class="cr" r=".6"/><path class="ln" d="M0-.45V0L.3 .15M0-.55v.08M0 .55v-.08M-.55 0h.08M.55 0h-.08"/><circle class="dk" r=".05"/>',
+  umbr: '<path class="mt" d="M-.4 0L-.45-1.2H.45L.4 0Z"/><path class="ln thick" d="M-.15-1.2V-2.4Q-.15-2.7.1-2.7M.2-1.2L.3-2.2"/><path class="fb" d="M.3-2.2L.05-1.1L.55-1.1Z"/>',
+  rack: '<ellipse class="wdd" rx=".55" ry=".12"/><rect class="wdd" x="-.07" y="-4.2" width=".14" height="4.2"/><path class="ln thick" d="M-.5-3.9L0-4.1L.5-3.9"/><path class="fb" d="M-.5-3.9Q-.9-2.8-.75-1.6H-.15Q-.05-2.8-.5-3.9Z"/><path class="rd" d="M.45-3.95Q.1-4.4.35-4.6Q.8-4.6.75-4.2Q.75-4 .45-3.95Z"/><ellipse class="rd" cx=".55" cy="-4" rx=".45" ry=".1"/>',
+  rock: '<path class="ln thick wdline" d="M-1.1 0Q0 .35 1.1 0M-.8-.1V-1.2M.8-.1V-1.2M-.9-1.2H.9M-.8-1.2L-.9-3M.8-1.2L.9-3M-.9-3H.9M-.9-2.4H.9M-.9-1.8H.9"/><rect class="fb2" x="-.8" y="-1.45" width="1.6" height=".3" rx=".1"/>',
+  duck: '<ellipse class="gd" cy="-.2" rx=".35" ry=".22"/><circle class="gd" cx="-.22" cy="-.48" r=".16"/><path class="or" d="M-.38-.5l-.14 .05.14 .05z"/>',
+  can: '<path class="mt" d="M-.5 0L-.55-1H.45L.5 0Z"/><path class="ln thick" d="M.45-.8L1-1.3M-.5-.95Q-.05-1.5.4-.95"/><path class="mt" d="M1-1.4l.2-.1.06.25z"/>',
+  bird: '<rect class="wd" x="-.06" y="-2.4" width=".12" height="2.4"/><path class="wdl" d="M-.5-2.3V-3.1L0-3.5L.5-3.1V-2.3Z"/><circle class="dk" cy="-2.8" r=".13"/><path class="rd" d="M-.6-3.05L0-3.6L.6-3.05"/>',
+  bulb: '<path class="ln" d="M0-30V0"/><path class="mt" d="M-.25 0h.5v.3h-.5z"/><circle class="gl" cy=".6" r=".32"/>',
+  globe: '<path class="wd" d="M-.5 0h1l-.2-.3h-.6zM0-.3v-.4"/><circle class="bl" cy="-1.3" r=".6"/><path class="lf" d="M-.3-1.6q.3-.2 .4 .1q-.1 .3-.4 .2zM.15-1.1q.2 0 .25 .25q-.2 .1-.25-.25z"/><path class="ln thick" d="M-.6-.7Q0-.4 .6-2"/>',
+  ladder: '<path class="ln thick wdline" d="M-.6 0L-.1-6M.6 0L1-6M-.5-1H.7M-.42-2H.78M-.33-3H.85M-.25-4H.92M-.16-5H1"/>',
+  bike: '<circle class="ln thick" cx="-1" cy="-.6" r=".6"/><circle class="ln thick" cx="1" cy="-.6" r=".6"/><path class="ln thick rdline" d="M-1-.6L-.3-1.4H.6L1-.6M-.3-1.4L0-.6L.6-1.4M-.5-1.7h.5M.6-1.4l-.1-.5h.35"/>',
+  broom: '<rect class="wdl" x="-.05" y="-3.4" width=".1" height="2.8" transform="rotate(8)"/><path class="gd" d="M-.45 0L-.2-.75H.3L.45 0Z" transform="rotate(8)"/>',
+  hat: '<ellipse class="fb" cy="-.1" rx=".7" ry=".15"/><path class="fb" d="M-.4-.1Q-.4-.7 0-.7Q.4-.7 .4-.1Z"/>',
+};
+const books = (x, by, w, hm, r) => { let s = '', bx = x;
+  while (bx < x + w - .3) { const bw = .2 + r() * .16, bh = hm * (.62 + r() * .38);
+    s += r() < .1 && bx + .55 < x + w ? `<rect x="${n2(bx + .1)}" y="${n2(by - bh)}" width="${n2(bw)}" height="${n2(bh)}" fill="${BOOKC[Math.floor(r() * 9)]}" transform="rotate(18 ${n2(bx + .1)} ${n2(by)})"/>` + '' : `<rect x="${n2(bx)}" y="${n2(by - bh)}" width="${n2(bw)}" height="${n2(bh)}" fill="${BOOKC[Math.floor(r() * 9)]}"/>`;
+    bx += bw + (r() < .15 ? .25 : .02) }
+  return s };
+const wshelf = (x, y, w, r) => books(x + .1, y, w - .2, .75, r) + rc('wd', x, y, w, .16, .03);
+// ventana con cortinas, alféizar, cielo de día o de noche y un rayo de luz en el suelo
+function win(x, y, w, h, lit, beam = true) {
+  lit.push(el('moon ns', x + w * .7, y + h * .28, .32) + `<circle class="star ns" cx="${n2(x + w * .25)}" cy="${n2(y + h * .2)}" r=".05"/><circle class="star ns" cx="${n2(x + w * .4)}" cy="${n2(y + h * .62)}" r=".04"/>`);
+  return (beam ? `<path class="beam ns" d="M${n2(x)} 7.2h${n2(w)}l${n2(w * .7)} 5h-${n2(w * 1.2)}z"/>` : '') +
+    rc('wdl', x - .15, y - .15, w + .3, h + .3, .1) + rc('sk', x, y, w, h, .05) + `<g class="day">${el('sun ns', x + w * .72, y + h * .27, .3)}${el('cloud ns', x + w * .3, y + h * .6, .35, .15)}</g>` +
+    pa('bar', `M${n2(x + w / 2)} ${n2(y)}v${n2(h)}M${n2(x)} ${n2(y + h / 2)}h${n2(w)}`) + rc('wd', x - .35, y + h + .1, w + .7, .22, .04) +
+    rc('wdd', x - .6, y - .45, w + 1.2, .12, .05) + pa('fb', `M${n2(x - .55)} ${n2(y - .4)}h${n2(w * .3)}q-.1 ${n2(h * .6)} -.35 ${n2(h + .5)}h-.25z`) +
+    pa('fb', `M${n2(x + w + .55)} ${n2(y - .4)}h-${n2(w * .3)}q.1 ${n2(h * .6)} .35 ${n2(h + .5)}h.25z`);
+}
+function pic(x, y, w, h, k) {
+  const inner = [pa('lf ns', `M${x} ${y + h}l${w * .35} -${h * .55}l${w * .25} ${h * .3}l${w * .2} -${h * .2}l${w * .2} ${h * .45}z`) + el('sun ns', x + w * .75, y + h * .3, h * .14),
+    rc('fb', x + w * .35, y + h * .55, w * .3, h * .35, .05) + el('rd', x + w * .5, y + h * .38, w * .12) + el('gd', x + w * .38, y + h * .45, w * .1) + el('bl', x + w * .62, y + h * .45, w * .1),
+    pa('bl ns', `M${x} ${y + h * .75}h${w}v${h * .25}h-${w}z`) + pa('cr', `M${x + w * .5} ${y + h * .2}v${h * .5}h-${w * .3}z`) + pa('wd', `M${x + w * .2} ${y + h * .72}h${w * .55}l-${w * .08} ${h * .12}h-${w * .4}z`),
+    el('rd', x + w * .35, y + h * .45, w * .2) + el('gd', x + w * .62, y + h * .55, w * .16) + el('bl', x + w * .45, y + h * .72, w * .1)][(k + L.pk) % 4];
+  return rc('wdd', x - .14, y - .14, w + .28, h + .28, .05) + rc('cr', x, y, w, h, 0) + inner;
+}
+const rugR = (x, y, w, h, pat = 'o-zig') => rc('fb', x, y, w, h, .3) + rc('fb2', x + .3, y + .3, w - .6, h - .6, .15) + `<rect x="${n2(x + .3)}" y="${n2(y + .3)}" width="${n2(w - .6)}" height="${n2(h - .6)}" fill="url(#${pat})"/>` +
+  pa('ln fringe', `M${n2(x + .2)} ${n2(y)}${Array.from({ length: Math.floor(w / .35) }, () => 'v-.25m.35 .25').join('')}M${n2(x + .2)} ${n2(y + h)}${Array.from({ length: Math.floor(w / .35) }, () => 'v.25m.35-.25').join('')}`);
+const rugE = (cx, cy, rx, ry) => el('fb', cx, cy, rx, ry) + el('fb2', cx, cy, rx * .85, ry * .82) + el('fb ln dash', cx, cy, rx * .65, ry * .6) + el('fb', cx, cy, rx * .3, ry * .26);
+const trunk = (x, by, w, h) => pa('wd', `M${n2(x)} ${n2(by)}v-${n2(h * .65)}q${n2(w / 2)}-${n2(h * .7)} ${n2(w)} 0v${n2(h * .65)}z`) + pa('ln', `M${n2(x)} ${n2(by - h * .65)}h${n2(w)}`) +
+  rc('gd', x + w * .2, by - h * 1.05, .22, h * 1.05, .02) + rc('gd', x + w * .8 - .22, by - h * 1.05, .22, h * 1.05, .02) + rc('gd', x + w / 2 - .15, by - h * .72, .3, .3, .05);
+const cbox = (x, by, w, h) => rc('cb', x, by - h, w, h, .04) + rc('cb2', x - .08, by - h - .08, w + .16, .3, .04) + rc('tp ns', x + w / 2 - .12, by - h - .08, .24, h + .08, 0) + rc('cr ns', x + .25, by - h * .55, w * .35, h * .2, .02);
+const tree = (cx, by, s) => rc('wdd', cx - .3 * s, by - 3.5 * s, .6 * s, 3.5 * s, .1) + Array.from({ length: 9 }, (_, i) => el(i % 3 ? 'bloom' : 'bloom2', cx + Math.cos(i * .8) * 1.5 * s, by - 4.6 * s + Math.sin(i * .8) * .9 * s, 1 * s)).join('');
+const flowers = (x, by, w, r) => { let s = ''; for (let fx = x; fx < x + w; fx += .55) { const h = .5 + r() * .6; s += pa('lf ln', `M${n2(fx)} ${n2(by)}v-${n2(h)}`) + `<circle cx="${n2(fx)}" cy="${n2(by - h)}" r=".2" fill="${BOOKC[Math.floor(r() * 7)]}"/>` } return s };
+
+// muebles, en las coordenadas de la habitación del motor (engine.js PIECES): las superficies quedan justo donde el motor
+// deja los objetos (una fila de objetos de pie sobre una balda en y=2 ocupa y=0..2)
+const plank = (x, y, w) => rc('wd', x, y - .05, w, .24, .04);
+const BACK = {
+  bookcase: (x, r) => rc('wdd', x + .15, -2.4, 5.7, 9.4, .08) + [2, 4, 6].map(ys => rc('dk ns', x + .45, ys - 1.85, 5.1, 1.85, 0) + books(x + .55, ys, 4.9, 1.45, r) + plank(x + .3, ys, 5.4)).join('') + rc('wd', x, -2.6, 6, .35, .05),
+  shelves: (x, r) => [2, 5].map(ys => books(x + .4, ys, 2.2 + r() * 2.5, .9, r) + plank(x + .15, ys, 5.7) + pa('wdd', `M${n2(x + .7)} ${n2(ys + .2)}v.5l.5-.5zM${n2(x + 5.3)} ${n2(ys + .2)}v.5l-.5-.5z`)).join(''),
+  window: (x, r, lit) => win(x + 1, -1.6, 4, 5, lit) + rc('wd', x + .05, 3.8, 5.9, .3, .05) + rc('mt', x + 1.2, 4.6, 3.6, 1.8, .2) + pa('gr', `M${n2(x + 1.8)} 4.8v1.4M${n2(x + 2.4)} 4.8v1.4M${n2(x + 3)} 4.8v1.4M${n2(x + 3.6)} 4.8v1.4M${n2(x + 4.2)} 4.8v1.4`),
+  mantel: (x, r, lit) => { lit.push(el('glow ns', x + 3, 5.8, 3)); return rc('brick', x + .5, 2.2, 5, 4.8, .05) + `<rect x="${x + .5}" y="2.2" width="5" height="4.8" fill="url(#o-brk)"/>` + rc('dk', x + 1.6, 3.6, 2.8, 3.4, .9) +
+    pa('fire ns', `M${n2(x + 2.3)} 6.9q-.2-1.1 .4-1.6q0 .7 .4 .7q-.1-1 .5-1.4q.2 .9 .6 1.1q.3 .7-.1 1.2z`) + rc('wdd', x, 1.9, 6, .4, .05) + pic(x + 1.4, -2.3, 3.2, 1.8, 2) },
+  sideboard: (x, r) => rc('wdd', x + .5, 6.2, .22, .8, 0) + rc('wdd', x + 5.28, 6.2, .22, .8, 0) + rc('wd', x + .2, 4, 5.6, 2.3, .1) + pa('ln', `M${x + 2.1} 4.2v1.9M${x + 3.9} 4.2v1.9`) +
+    el('gd', x + 1.6, 5.2, .08) + el('gd', x + 3, 5.2, .08) + el('gd', x + 4.4, 5.2, .08) + rc('wdd', x, 3.85, 6, .3, .05) + pic(x + 1.5, -1.6, 3, 1.8, 1),
+  counter: (x, r) => { let s = rc('wdl', x, 3.2, 6, 3.8, .05); for (let i = 0; i < 3; i++) s += rc('wd', x + i * 2 + .15, 3.5, 1.7, 3.2, .08) + el('mt', x + i * 2 + 1.55, 5, .08);
+    return s + rc('mt', x - .05, 2.9, 6.1, .35, .05) + rc('wd', x + .3, -2.4, 5.4, 1.8, .08) + pa('ln', `M${x + 3} -2.3v1.6`) + pa('ln thick metal', `M${x + 4.6} 2.9v-.8h.5`) },
+  door: (x, r) => rc('wdd', x + .8, -2.4, 4.4, 9.4, .05) + rc('wd', x + 1, -2.2, 4, 9.2, .05) + rc('wdl', x + 1.4, -1.8, 3.2, 3, .1) + rc('sk', x + 1.7, -1.5, 2.6, 2.4, .2) +
+    rc('wdl', x + 1.4, 2.4, 3.2, 3.8, .1) + el('gd', x + 4.5, 2, .14) + rc('fb', x + .6, 6.6, 4.8, .7, .2),
+  wardrobe: (x, r) => rc('wd', x + .4, -2.4, 5.2, 9.1, .1) + rc('wdd', x + .2, -2.6, 5.6, .35, .05) + pa('ln', `M${x + 3} -2.2v8.8`) + el('mirror', x + 1.7, 2, .9, 2.6) +
+    el('gd', x + 2.7, 2.4, .1) + el('gd', x + 3.3, 2.4, .1) + rc('wdd', x + .6, 6.7, .3, .3, 0) + rc('wdd', x + 5.1, 6.7, .3, .3, 0),
+  tub: (x, r) => pa('cr', `M${x + .1} 4h5.8q0 2.4-1.8 2.4h-2.2q-1.8 0-1.8-2.4z`) + rc('cr', x, 3.85, 6, .3, .12) + pa('gd', `M${x + .9} 6.2l-.3 .8h.5zM${x + 5.1} 6.2l.3 .8h-.5z`) +
+    pa('ln thick metal', `M${x + 5.5} 3.85v-1.2h-.7v.3`) + el('wh', x + 2, 3.8, .35) + el('wh', x + 2.7, 3.7, .45) + el('wh', x + 3.4, 3.8, .3) + rc('mt', x + .4, -1.4, 2.6, .12, .05) + rc('fb', x + .6, -1.3, 1, 2, .1),
+  sink: (x, r) => el('mirror', x + 3, -.8, 1.3, 1.6) + rc('cr', x + 2.6, 4.4, .8, 2.6, .1) + pa('cr', `M${x + 1} 3.9h4q0 1-2 1t-2-1z`) + rc('cr', x + .95, 3.8, 4.1, .25, .1) + pa('ln thick metal', `M${x + 3} 3.8v-.5h.4`),
+  trunk: (x, r) => trunk(x + .3, 7, 5.4, 3.2) + pic(x + 1.6, -1.8, 2.8, 1.8, 3),
+  fence: (x, r) => Array.from({ length: 8 }, (_, i) => pa('cr', `M${n2(x + .1 + i * .75)} 5.6v-3.6l.27-.4.27 .4v3.6z`)).join('') + rc('cr', x, 2.6, 6, .2, 0) + rc('cr', x, 4.6, 6, .2, 0) +
+    rc('soil ns', x, 5.6, 6, 1.4, .3) + flowers(x + .3, 6.4, 5.4, r),
+};
+const MID = {
+  table: (r, w, cloth = w === 2) => rc('wdd', 3.5, 14, .32, 3, .05) + rc('wdd', 14.2, 14, .32, 3, .05) + rc('wdd', 8.8, 14, .3, 2.6, .05) + rc('wd', 3, 13.9, 12, .6, .1) + rc('wdl', 3, 8.6, 12, 5.6, .4) +
+    (cloth ? rc('ckb', 3.3, 8.4, 11.4, 6.3, .1) + `<rect x="3.3" y="8.4" width="11.4" height="6.3" fill="url(#o-ck)"/>` + pa('ln', 'M3.3 14.7q.4 .35 .8 0t.8 0t.8 0t.8 0t.8 0t.8 0t.8 0t.8 0t.8 0t.8 0t.8 0t.8 0t.8 0t.8 0') : pa('gr', 'M3.4 10.5h11.2M3.4 12.4h11.2')),
+  bed: () => { let q = ''; for (let i = 0; i < 8; i++) for (let j = 0; j < 4; j++) q += rc((i + j) % 2 ? 'fb' : 'fb2', 3.2 + i * 1.45, 11.4 + j * 1.35, 1.45, 1.35, 0);
+    return rc('wdd', 2.7, 6.6, 12.6, 3.6, .9) + rc('wd', 3, 7, 12, 2.8, .7) + rc('cr', 3, 9, 12, 8, .4) + el('cr', 6, 10.2, 2.2, .8) + el('cr', 12, 10.2, 2.2, .8) + q + pa('ln', 'M3.2 11.4h11.6') + rc('wdd', 2.7, 16.6, 12.6, .8, .3) },
+  sofa: () => rc('wdd', 4, 14.2, .3, .5, 0) + rc('wdd', 13.7, 14.2, .3, .5, 0) + rc('fb', 3.4, 8.2, 11.2, 4, .8) + el('fb2', 6.4, 10, 1.8, .9) + el('fb2', 11.6, 10, 1.8, .9) +
+    rc('fb2', 4.9, 11.2, 8.2, 3, .3) + pa('ln', 'M9 11.4v2.6') + rc('fb', 3, 9.6, 2, 4.8, .7) + rc('fb', 13, 9.6, 2, 4.8, .7) + rugE(9, 16, 6, 1.2),
+  rug: (r, w) => w === 3 ? rugE(9, 13, 6.3, 4.2) : w === 9 ? rc('ckb', 3, 9, 12, 8, .1) + '<rect x="3" y="9" width="12" height="8" fill="url(#o-ck)"/>' : rugR(3, 9.2, 12, 7.6, w === 8 ? 'o-ck' : 'o-zig'),
+  bench: () => rc('wdd', 4.6, 12.2, .3, 2, 0) + rc('wdd', 13.1, 12.2, .3, 2, 0) + [9, 10.2, 11.4].map(y => rc('wd', 4, y, 10, .7, .15)).join('') + rc('wd', 3.8, 11.9, 10.4, .5, .12),
+};
+const SIDE = {
+  chair: (x, r) => at(x + 1.5, 14.5, 2.17, P.chair, x > 0),
+  armchair: x => rc('wdd', x + .4, 13.8, .25, .6, 0) + rc('wdd', x + 2.35, 13.8, .25, .6, 0) + rc('fb', x + .2, 8.6, 2.6, 3.8, .7) + rc('fb2', x + .3, 11.9, 2.4, 2, .3) + rc('fb', x, 10.4, .6, 3.5, .3) + rc('fb', x + 2.4, 10.4, .6, 3.5, .3),
+  plant: (x, r) => at(x + 1.5, 13, 1.5, r() < .5 ? P.plant : P.fern),
+  boxes: x => cbox(x + .15, 15, 2.7, 2.6) + cbox(x + .4, 12.4, 2.2, 2.2),
+  nightstand: x => rc('wd', x + .2, 11, 2.6, 3.4, .1) + pa('ln', `M${x + .4} 12.4h2.2`) + el('gd', x + 1.5, 11.8, .09) + el('gd', x + 1.5, 13.3, .09) + rc('wdd', x + .3, 14.4, .25, .4, 0) + rc('wdd', x + 2.45, 14.4, .25, .4, 0),
+  lamp: (x, r, lit) => { lit.push(el('glow ns', x + 1.5, 8, 2.6)); return at(x + 1.5, 13, 1.5, P.lamp) },
+};
+const WALL = ['o-str', 'o-tile', 'o-dot', 'o-str', 'o-pnl', 'o-brk', 'o-dot', 'o-tile', 'o-pln', ''], FLOOR = ['o-chk', 'o-chk', 'o-pln', 'o-pln', 'o-pln', 'o-pln', 'o-pln', 'o-sml', 'o-pln', 'o-gras'];
+function scene(room, seed) {
+  const r = rng(seed), w = room.w, { vw, vh, rx, ry } = L, lit = [], x0 = -rx - .5, x1 = RW + rx + .5, y0 = -ry - .5, y1 = vh - ry + .5;
+  L.pk = Math.floor(r() * 4);
+  let s = '';
+  if (w === 9) s += rc('sk ns', x0, y0, x1 - x0, 7.5 - y0, 0) + `<g class="day">${el('sun ns', 15.5, -1, .8)}</g>` + el('cloud ns', 3, -.5, 1.4, .45) + el('cloud ns', 11, 1, 1.1, .35) +
+    pa('hill ns', `M${x0} 6Q5 2 10 5.5T${x1} 4V7.5H${x0}Z`);
+  else s += rc('wl ns', x0, y0, x1 - x0, 7 - y0, 0) + `<rect x="${n2(x0)}" y="${n2(y0)}" width="${n2(x1 - x0)}" height="${n2(7 - y0)}" fill="url(#${WALL[w]})"/>`;
+  s += rc('fl ns', x0, 7, x1 - x0, y1 - 7, 0) + `<rect x="${n2(x0)}" y="7" width="${n2(x1 - x0)}" height="${n2(y1 - 7)}" fill="url(#${FLOOR[w]})"/>`;
+  if (w !== 9) s += rc('wdl', x0, 6.75, x1 - x0, .35, 0) + rc('wd', x0, -ry + .3, x1 - x0, .25, 0); // zócalo y la barra de las cestas
+  if (w === 8) s += pa('roof', `M${x0} ${y0}H4L${x0} 3ZM${x1} ${y0}H14L${x1} 3Z`) + pa('cobweb ln', `M${x0} ${y0 + .5}l1.6 1.6M${x0} ${y0 + 1.2}q.5 0 .6 .6`);
+  s += at(w === 9 ? 1.2 : 1.1, -ry + 1.4, .75, P.clock); // reloj en la pared, junto a las cestas
+  room.back.forEach((k, i) => { s += BACK[k](i * 6, r, lit) });
+  s += MID[room.mid](r, w);
+  room.side.forEach((k, i) => { s += SIDE[k](i ? 15 : 0, r, lit) });
+  // el gato dormido en la franja de delante, y algo de suelo
+  const cats = ['#E8A05C', '#9AA0A6', '#4A3B36', '#F2E6D8'], cx = 2 + r() * 14;
+  s += `<g style="--cat:${cats[Math.floor(r() * 4)]}">${at(cx, 19.6, 1.1, P.cat, r() < .5)}</g>` + (w === 9 ? at(cx > 9 ? 3 : 15, 20, 1, P.can) : w === 7 ? at(cx > 9 ? 3 : 15, 19.5, 1.2, P.duck) : '');
+  if (w === 1 || w === 5 || w === 8) s += at(9, -ry + .6, 1, P.bulb), lit.push(el('glow ns', 9, -ry + 1.4, 3));
+  return `<g transform="translate(${n2(rx + (room.mirror ? RW : 0))} ${n2(ry)})${room.mirror ? ' scale(-1 1)' : ''}">${s}<g class="lit">${lit.join('')}</g></g>` + rc('nite ns', 0, 0, vw, vh, 0);
+}
+
 function hud() {
   const n = st.items.length, rest = left(st);
   S.hud({ progress: 1 - rest / n, count: String(rest), badge: undos, actionOff: !undos || !hist.length || busy,
     meter: `<span aria-label="Objetos en la bandeja"><svg viewBox="0 0 24 24"><rect x="2" y="9" width="20" height="9" rx="3"/><path d="M6 13h12"/></svg>${st.tray.length}/${st.cap}</span>`,
     low: st.tray.length >= st.cap - 1 });
 }
-// el objeto vuela del suelo a su cesta o a la bandeja; el estado lógico ya cambió
+// el objeto vuela de la habitación a su cesta o a la bandeja; el estado lógico ya cambió
 function fly(i, from, to, then) {
   if (S.reduce) return then();
   const g = document.createElementNS(NS, 'g'), me = run;
-  g.innerHTML = itemSVG(i, 0, 0, false); svgEl.appendChild(g);
+  g.innerHTML = objSVG(i, 0, 0, false); svgEl.appendChild(g);
   const t0 = performance.now(), dur = 260;
   const step = now => { if (me !== run) return; const e = Math.min(1, (now - t0) / dur), s = e * e * (3 - 2 * e);
     g.setAttribute('transform', `translate(${from[0] + (to[0] - from[0]) * s} ${from[1] + (to[1] - from[1]) * s - Math.sin(Math.PI * s) * 1.2})`);
@@ -76,7 +226,7 @@ function tapItem(i) {
   const before = clone(st), from = posOf(i), slots = st.slots.slice(), k = st.tray.length, res = tap(st, i);
   if (res.full) { S.sfx('bump'); S.shake();
     return S.end(false, { why: 'full', title: '¡Bandeja llena!', sub: `Ya no cabía nada más y ninguna cesta pedía ${plural(st.items[i].t, 2)}. Mira qué piden las cestas antes de tocar.` }) }
-  hist.push(before); S.stat('items'); S.sfx(res.slot >= 0 ? 'drop' : 'pick'); S.buzz(8);
+  hist.push(before); S.stat('items'); S.sfx(res.slot >= 0 ? 'drop' : 'pick'); S.buzz(8); flash = -1;
   const me = run; busy = true;
   // mientras vuela se ve la cesta de antes, para que no cambie antes de que llegue
   const now = st.slots; st.slots = slots.map(b => b && { ...b }); draw(i); st.slots = now; hud();
@@ -84,13 +234,14 @@ function tapItem(i) {
 }
 function undo() {
   if (!undos || !hist.length || busy || S.done) return;
-  st = hist.pop(); undos--; usedUndo = true;
+  const prev = st; st = hist.pop(); undos--; usedUndo = true;
+  flash = st.items.findIndex((t, i) => !t.gone && prev.items[i].gone); // brilla un momento lo que vuelve a su sitio
   S.sfx('spin'); draw(); hud(); S.tip('El último objeto vuelve a su sitio.');
 }
 
 return {
   key: 'ordena', title: 'Todo en su Sitio', logo: 'Todo en<br>su Sitio', tagline: 'Ordena la Casa del Almendro antes de la visita',
-  worldLen: WORLD_LEN, dailyLevel: 140, firstTip: 'Toca lo que no tenga nada encima: va a la cesta que lo pide o espera en la bandeja.',
+  worldLen: WORLD_LEN, dailyLevel: 140, firstTip: 'Busca por la habitación lo que no tenga nada encima y tócalo: va a la cesta que lo pide o espera en la bandeja.',
   modeInfo: { facil: '5 deshacer', medio: '3 deshacer', dificil: '1 deshacer' },
   actionLabel: 'Deshacer', actionIcon: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
   stats: [{ key: 'items', label: 'objetos guardados' }, { key: 'baskets', label: 'cestas llenas' }],
@@ -110,14 +261,23 @@ return {
   ],
   introSprite: (c, i) => `<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" fill="#FFF8EC" stroke="${c}" stroke-width="2"/><g class="sym" transform="translate(20 20) scale(1.15) translate(-12 -12)" style="--c:${c}">${ITEM_SVG[i % ITEM_SVG.length]}</g></svg>`,
   build(ctx) {
-    run++; st = makeLevel(ctx.level, ctx.mode, ctx.seed); hist = []; usedUndo = false; busy = false;
+    run++; st = makeLevel(ctx.level, ctx.mode, ctx.seed); hist = []; usedUndo = false; busy = false; flash = -1; down = null;
     undos = ctx.daily ? 3 : st.spec.undos;
+    // el aspecto de cada objeto (giro, tamaño, empujoncito) sale de su propia semilla: no toca la del nivel
+    const r = rng((+ctx.seed || 1) * 13 + ctx.level);
+    look = st.items.map(() => ({ rot: Math.round((r() - .5) * 32), sc: .0667 + r() * .005, jx: (r() - .5) * 2 * JIT, jy: (r() - .5) * 2 * JIT }));
     ctx.el.innerHTML = '<svg id="room" role="img" aria-label="Habitación con objetos por ordenar"></svg>'; svgEl = ctx.el.firstChild;
-    svgEl.addEventListener('pointerup', e => { const g = e.target.closest('.tile'); if (g) tapItem(+g.dataset.i) });
-    colors = S.skin().colors; place(); draw(); hud();
+    place();
+    svgEl.innerHTML = `<g class="scn">${DEFS}${scene(st.room, Math.floor(r() * 1e9))}</g><g class="dyn"></g>`; dynEl = svgEl.lastChild;
+    // arrastrar el dedo no cuenta como toque
+    svgEl.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY] });
+    svgEl.addEventListener('pointerup', e => { const d = down; down = null;
+      if (d && e.clientX !== undefined && Math.hypot(e.clientX - d[0], e.clientY - d[1]) > 12) return;
+      const g = e.target.closest('.it'); if (g) tapItem(+g.dataset.i) });
+    colors = S.skin().colors; draw(); hud();
     return { seconds: st.seconds };
   },
-  action: undo, dbg: () => st,
+  action: undo, dbg: () => (st.view = view(), st),
   skin(k) { colors = k.colors; if (st && svgEl && !busy) draw() },
   leave() { run++; busy = false },
 };

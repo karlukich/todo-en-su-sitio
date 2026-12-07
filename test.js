@@ -20,6 +20,12 @@ function check(l, mode, seed, tag) {
 for (const mode of ['facil', 'medio', 'dificil']) for (const l of sample) check(l, mode, l * 7919, `${mode} nivel ${l}`);
 for (let k = 0; k < 30; k++) check(140, 'medio', 20260101 + k * 37, 'diario ' + k); // el diario usa la fecha como semilla
 for (const m of ['facil', 'medio', 'dificil']) for (const l of [...bosses, 330, 2010]) chk(E.levelSpec(l, m).n > E.levelSpec(l - 1, m).n, `el jefe es más grande ${m} ${l}`);
+// repartido por la habitación: montoncitos sueltos (grupos unidos por «tapa a») y todo dentro de sus 18×21 unidades
+function groups(st) { const n = st.items.length, par = [...Array(n).keys()], f = i => par[i] === i ? i : (par[i] = f(par[i]));
+  st.cov.forEach((c, i) => c.forEach(j => par[f(i)] = f(j))); const cnt = {}; for (let i = 0; i < n; i++) cnt[f(i)] = (cnt[f(i)] || 0) + 1; return Object.values(cnt) }
+for (const mode of ['facil', 'medio', 'dificil']) for (const l of sample) { const s = E.makeLevel(l, mode, l * 7919), g = groups(s);
+  chk(s.items.every(t => t.x >= 0 && t.y >= 0 && t.x <= E.RW - 2 && t.y <= E.RH - 2), `dentro de la habitación ${mode} ${l}`);
+  if (s.items.length <= 60) chk(Math.max(...g) <= 6 && g.length >= s.items.length / 4, `montoncitos pequeños ${mode} ${l}: ${g.length} grupos, el mayor ${Math.max(...g)}`) }
 // misma semilla, mismo nivel (también el orden de las cestas)
 chk(JSON.stringify(E.makeLevel(77, 'medio', 5).queue) === JSON.stringify(E.makeLevel(77, 'medio', 5).queue), 'nivel reproducible');
 
@@ -36,8 +42,10 @@ chk(JSON.stringify(E.makeLevel(77, 'medio', 5).queue) === JSON.stringify(E.makeL
     for (let g = 0; g < 30 && s.tray.includes(off); g++) E.tap(s, s.items.findIndex(x => !x.gone && E.fits(s, x.t) >= 0));
     chk(!s.tray.includes(off), 'salta de la bandeja a la cesta nueva') } else chk(false, 'falta objeto para la bandeja') }
 // perder: bandeja llena y el objeto no cabe en ninguna cesta
-{ const s = E.makeLevel(1, 'facil', 7919); s.cov = s.cov.map(() => []); let res = null;
-  for (let k = 0; k < 40 && !(res && res.full); k++) { const i = s.items.findIndex((x, j) => !x.gone && E.fits(s, x.t) < 0); if (i < 0) break; res = E.tap(s, i) }
+// (en algunos niveles no hay bastantes objetos que no pida nadie: se prueba con varias semillas)
+{ let s, res = null;
+  for (let seed = 7919; seed < 7949 && !(res && res.full); seed++) { s = E.makeLevel(1, 'facil', seed); s.cov = s.cov.map(() => []); res = null;
+    for (let k = 0; k < 40 && !(res && res.full); k++) { const i = s.items.findIndex((x, j) => !x.gone && E.fits(s, x.t) < 0); if (i < 0) break; res = E.tap(s, i) } }
   chk(res && res.full && s.tray.length === 5, 'bandeja llena') }
 
 // una regla nueva por mundo

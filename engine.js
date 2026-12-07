@@ -49,26 +49,104 @@ function tap(st, i) {
   return { slot: s, jumped, done, full: false, win: won(st) };
 }
 
-// Posiciones (como en Tres Puntadas): capas cada vez más pequeñas, simétricas y apiñadas hacia el centro; estantes debajo.
-function layout(main, layers, pileN, pileSize, r) {
-  const a = main / layers * 1.8, C = Math.max(3, Math.min(7, Math.round(Math.sqrt(a * .85)))), R = Math.max(3, Math.min(8, Math.ceil(a / C)));
-  const W = Array.from({ length: layers }, (_, z) => 1 + (layers - 1 - z) * .3), sw = W.reduce((s, x) => s + x), its = [], spare = [];
-  let carry = 0;
-  for (let z = 0; z < layers; z++) {
-    const o = z % 2, cols = C - o, rows = R - o, want = Math.round(main * W[z] / sw) + carry, cells = [];
-    for (let c = 0; c < Math.ceil(cols / 2); c++) for (let k = 0; k < rows; k++) cells.push({ c, k, d: Math.hypot(c - (cols - 1) / 2, (k - (rows - 1) / 2) * .8) + r() * 1.6 });
-    cells.sort((p, q) => p.d - q.d);
-    let got = 0;
-    for (const { c, k } of cells) { const add = cols - 1 - c === c ? [c] : [c, cols - 1 - c], ok = got + add.length <= want;
-      for (const cc of add) (ok ? its : spare).push({ x: 2 * cc + o, y: 2 * k + o, z, pile: -1 });
-      if (ok) got += add.length }
-    carry = want - got;
+// La habitación: 18×21 unidades (un objeto ocupa 2×2). La pared llega hasta y=7; delante, el suelo.
+// Tres muebles contra la pared (x=0, 6, 12; 6 de ancho), uno grande en el centro (x=3, y=8; 12×9), uno a cada lado
+// (x=0 y 15, y=8; 3×9) y una franja de suelo delante (y=17..21). Cada mueble ofrece sitios donde dejar cosas:
+// [x, y, ancho, alto, marcas] relativos al mueble; marcas: f suelo (cajas), s blando (sábanas), p balda (estante).
+// game.js dibuja los mismos muebles en las mismas coordenadas.
+const RW = 18, RH = 21;
+const PIECES = {
+  bookcase: [[0, 0, 6, 2, 'p'], [0, 2, 6, 2, 'p'], [0, 4, 6, 2, 'p']],
+  shelves: [[0, 0, 6, 2, 'p'], [0, 3, 6, 2, 'p'], [0, 5, 6, 2, 'f']],
+  window: [[0, 2, 6, 2, ''], [0, 5, 6, 2, 'f']],
+  mantel: [[0, 0, 6, 2, ''], [1, 5, 4, 2, 'f']],
+  sideboard: [[0, 2, 6, 2, ''], [0, 5, 6, 2, 'f']],
+  counter: [[0, 1, 6, 2, '']],
+  door: [[1, 5, 4, 2, 'f']],
+  wardrobe: [[0, 5, 6, 2, 'f']],
+  tub: [[0, 2, 6, 2, '']],
+  sink: [[1, 2, 4, 2, ''], [0, 5, 6, 2, 'f']],
+  trunk: [[0, 2, 6, 2, '']],
+  fence: [[0, 5, 6, 2, 'f']],
+  table: [[0, 1, 12, 5, ''], [0, 7, 12, 2, 'f']],
+  bed: [[0, 1, 12, 8, 's']],
+  sofa: [[2, 2, 8, 3, 's'], [0, 1, 2, 2, 's'], [10, 1, 2, 2, 's'], [0, 7, 12, 2, 'f']],
+  rug: [[0, 1, 12, 8, 'fs']],
+  bench: [[1, 2, 10, 2, ''], [0, 6, 12, 3, 'f']],
+  chair: [[0, 2, 3, 2, ''], [0, 7, 3, 2, 'f']],
+  armchair: [[0, 2, 3, 2, 's'], [0, 7, 3, 2, 'f']],
+  plant: [[0, 5, 3, 4, 'f']],
+  boxes: [[0, 0, 3, 2, 'f'], [0, 7, 3, 2, 'f']],
+  nightstand: [[0, 1, 3, 2, ''], [0, 7, 3, 2, 'f']],
+  lamp: [[0, 5, 3, 4, 'f']],
+};
+// por estancia: [mueble de baldas que siempre está, otros de pared, centro, lados]
+const ROOM_KIT = [
+  ['shelves', ['door', 'window', 'sideboard'], ['rug'], ['chair', 'plant', 'lamp']], // recibidor
+  ['shelves', ['counter', 'counter', 'window'], ['table'], ['chair', 'chair', 'plant']], // cocina
+  ['shelves', ['sideboard', 'window', 'sideboard'], ['table'], ['chair', 'chair']], // comedor
+  ['bookcase', ['mantel', 'window'], ['sofa', 'rug'], ['armchair', 'plant', 'lamp']], // salón
+  ['bookcase', ['bookcase', 'window'], ['table', 'rug'], ['armchair', 'lamp', 'plant']], // biblioteca
+  ['shelves', ['shelves', 'window', 'trunk'], ['rug'], ['boxes', 'boxes', 'plant']], // trastero
+  ['shelves', ['wardrobe', 'window'], ['bed'], ['nightstand', 'chair', 'plant']], // dormitorio
+  ['shelves', ['tub', 'sink', 'window'], ['rug'], ['plant', 'boxes']], // baño
+  ['shelves', ['trunk', 'window', 'wardrobe'], ['rug'], ['armchair', 'boxes', 'lamp']], // desván
+  ['shelves', ['fence', 'sideboard', 'fence'], ['bench', 'rug'], ['plant', 'boxes']], // jardín
+];
+function pickRoom(w, r) {
+  const [sh, back, mid, side] = ROOM_KIT[w], pick = a => a[Math.floor(r() * a.length)], b = back.slice().sort(() => r() - .5).slice(0, 2);
+  b.splice(Math.floor(r() * 3), 0, sh);
+  return { w, mirror: r() < .5, back: b, mid: pick(mid), side: [pick(side), pick(side)] };
+}
+function roomSpots(room) {
+  const out = [], add = (k, x0, y0) => PIECES[k].forEach(([x, y, w, h, f]) => out.push({ x: x0 + x, y: y0 + y, w, h, f }));
+  room.back.forEach((k, i) => add(k, i * 6, 0)); add(room.mid, 3, 8); add(room.side[0], 0, 8); add(room.side[1], 15, 8);
+  out.push({ x: 0, y: 17, w: RW, h: 4, f: 'f' });
+  if (room.mirror) out.forEach(s => s.x = RW - s.x - s.w);
+  return out;
+}
+// Montoncitos repartidos por la habitación. Las posiciones son enteras y nunca coinciden, así que dos objetos o se
+// solapan (a 1 o menos: el de después cae encima, capa más alta, y lo tapa) o están a 2 o más y ni se tocan.
+// Cada montón empieza lejos de los demás (3 o más) y crece alrededor; la capa máxima es layers-1.
+function layout(p, r) {
+  const room = pickRoom(p.room, r), spots = roomSpots(room), its = [], top = p.layers - 1;
+  const cheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+  // estantes: cada uno en una balda propia; el de delante a la izquierda y los de detrás asomando a su derecha
+  const shelf = spots.filter(s => s.f.includes('p')).sort(() => r() - .5).slice(0, p.piles);
+  if (shelf.length < p.piles) return null;
+  shelf.forEach((s, k) => { s.used = true; for (let z = 0; z < p.pileSize; z++) its.push({ x: s.x, y: s.y, z, pile: k, f: false, s: false }) });
+  const cells = [];
+  spots.filter(s => !s.used).forEach(s => { for (let x = s.x; x <= s.x + s.w - 2; x++) for (let y = s.y; y <= s.y + s.h - 2; y++) cells.push({ x, y, s }) });
+  cells.sort(() => r() - .5);
+  let need = p.n - p.piles * p.pileSize;
+  const zAt = (q, grp) => grp.reduce((m, t) => cheb(t, q) <= 1 ? Math.max(m, t.z + 1) : m, 0);
+  for (const gap of [3, 2]) {
+    for (const c of cells) {
+      if (!need) break;
+      const others = its.filter(t => t.pile < 0);
+      if (others.some(t => cheb(t, c) < gap)) continue;
+      const grp = [{ x: c.x, y: c.y, z: 0, pile: -1, f: c.s.f.includes('f'), s: c.s.f.includes('s') }], want = 1 + Math.floor(r() * Math.min(5, top + 2));
+      while (grp.length < Math.min(want, need)) {
+        const opts = [];
+        for (const g of grp) for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) {
+          const q = { x: g.x + dx, y: g.y + dy }, s = c.s;
+          if (q.x < s.x || q.x > s.x + s.w - 2 || q.y < s.y || q.y > s.y + s.h - 2 || grp.some(t => t.x === q.x && t.y === q.y) || others.some(t => cheb(t, q) < gap)) continue;
+          const z = zAt(q, grp); if (z > top) continue;
+          for (let k = cheb(g, q) <= 1 || (p.boxes && !z && s.f.includes('f')) ? 3 : 1; k--;) opts.push({ ...q, z });
+        }
+        if (!opts.length) break;
+        const q = opts[Math.floor(r() * opts.length)];
+        grp.push({ x: q.x, y: q.y, z: zAt(q, grp), pile: -1, f: c.s.f.includes('f'), s: c.s.f.includes('s') });
+      }
+      its.push(...grp); need -= grp.length;
+    }
   }
-  while (its.length < main && spare.length) its.push(spare.shift());
-  its.length = Math.min(its.length, main);
-  // estantes: columnas apiladas debajo de la habitación; solo se coge el objeto de delante (el de arriba)
-  for (let p = 0; p < pileN; p++) for (let z = 0; z < pileSize; z++) its.push({ x: p ? 2 * C - 2 : 0, y: 2 * R + 1, z, pile: p });
-  return its.map(t => ({ ...t, t: -1, sheet: false, box: false, gone: false }));
+  // si no caben así, lo que falta cae encima de lo que ya hay (siempre más arriba que lo que toca)
+  for (const c of cells) { if (!need) break;
+    const z = zAt(c, its.filter(t => t.pile < 0));
+    if (z && z <= top && !its.some(t => t.pile < 0 && t.x === c.x && t.y === c.y)) { its.push({ x: c.x, y: c.y, z, pile: -1, f: c.s.f.includes('f'), s: c.s.f.includes('s') }); need-- } }
+  if (need) return null;
+  return Object.assign(its.map(t => ({ ...t, t: -1, sheet: false, box: false, gone: false })), { room });
 }
 
 // reproduce la solución con tap() (la misma función que usa la interfaz): la prueba de que el nivel se puede ganar
@@ -90,10 +168,10 @@ function generate(p, seed) {
     const G = [...Array.from({ length: np }, (_, j) => [kinds[2 * j], kinds[2 * j + 1]]), ...kinds.slice(2 * np).map(t => [t])], gid = [];
     G.forEach((g, j) => g.forEach(t => gid[t] = j));
     const groups = G.map((_, j) => j), gOf = b => gid[b.k[0]];
-    const its = layout(p.n - p.piles * p.pileSize, p.layers, p.piles, p.pileSize, r);
-    const st = { items: its, cov: coverLists(its), nb: nbLists(its), tray: [], cap: p.cap, slots: Array(p.slots).fill(null), queue: [], qi: 0, taps: 0, maxFill: 0 };
+    const its = layout(p, r); if (!its) continue;
+    const st = { room: its.room, items: its, cov: coverLists(its), nb: nbLists(its), tray: [], cap: p.cap, slots: Array(p.slots).fill(null), queue: [], qi: 0, taps: 0, maxFill: 0 };
     // cajas: rodeadas de al menos dos objetos y nunca juntas, para que siempre se puedan abrir
-    its.map((_, i) => i).filter(i => st.nb[i].length >= 2).sort(() => r() - .5)
+    its.map((_, i) => i).filter(i => st.nb[i].length >= 2 && its[i].f).sort(() => r() - .5)
       .forEach(i => { if (its.filter(t => t.box).length < p.boxes && !st.nb[i].some(j => its[j].box)) its[i].box = true });
     let bad = false;
     const need = s => s.slots.reduce((a, b) => a + (b ? b.n - b.got : 0), 0);
@@ -128,7 +206,7 @@ function generate(p, seed) {
     if (bad) continue;
     delete st.make; const peak = st.maxFill;
     its.forEach((t, i) => t.gone = false); st.tray = []; st.taps = 0; st.maxFill = 0; begin(st);
-    its.forEach((t, i) => t.sheet = r() < p.sheet && covered(st, i));
+    its.forEach((t, i) => t.sheet = t.s && r() < p.sheet && covered(st, i));
     if (replay(st, sol)) { st.solution = sol; st.peak = peak; return st }
   }
   throw new Error('sin nivel ganable');
@@ -148,11 +226,11 @@ function levelSpec(l, mode = 'facil') {
     types: Math.min(12, (has('kinds') ? 8 : 5) + Math.floor(d / 100)), peak: Math.min(cap - 1, M.peak), mix: M.mix, lo: 2, hi: 4,
     sheet: on('sheet') ? .3 + .3 * Math.min(1, d / 300) : 0, piles: on('shelf') ? 2 : 0, pileSize: 3 + Math.min(2, Math.floor(d / 120)),
     boxes: on('box') ? 3 + Math.min(3, Math.floor(d / 100)) : 0, two: on('two'),
-    timer: on('timer'), undos: M.undos, sec: M.sec, world: w, boss };
+    timer: on('timer'), undos: M.undos, sec: M.sec, world: w, boss, room: w < 10 ? w : (l * 7) % 10 };
 }
 function makeLevel(l, mode, seed) {
   const p = levelSpec(l, mode), st = generate(p, seed);
   st.spec = p; st.seconds = p.timer ? Math.ceil(st.items.length * p.sec) + 20 : 0;
   return st;
 }
-if (typeof module !== 'undefined') module.exports = { rng, covered, boxShut, canTap, faceUp, fits, tap, arrive, begin, won, left, clone, replay, layout, generate, levelSpec, makeLevel, WORLD_LEN, MECH_AT, MODE_TUNE };
+if (typeof module !== 'undefined') module.exports = { RW, RH, PIECES, roomSpots, rng, covered, boxShut, canTap, faceUp, fits, tap, arrive, begin, won, left, clone, replay, layout, generate, levelSpec, makeLevel, WORLD_LEN, MECH_AT, MODE_TUNE };
