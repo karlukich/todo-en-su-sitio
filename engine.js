@@ -54,7 +54,6 @@ function tap(st, i) {
 // (x=0 y 15, y=8; 3×9) y una franja de suelo delante (y=17..21). Cada mueble ofrece sitios donde dejar cosas:
 // [x, y, ancho, alto, marcas] relativos al mueble; marcas: f suelo (cajas), s blando (sábanas), p balda (estante).
 // game.js dibuja los mismos muebles en las mismas coordenadas.
-const RW = 18, RH = 21;
 const PIECES = {
   bookcase: [[0, 0, 6, 2, 'p'], [0, 2, 6, 2, 'p'], [0, 4, 6, 2, 'p']],
   shelves: [[0, 0, 6, 2, 'p'], [0, 3, 6, 2, 'p'], [0, 5, 6, 2, 'f']],
@@ -93,23 +92,36 @@ const ROOM_KIT = [
   ['shelves', ['trunk', 'window', 'wardrobe'], ['rug'], ['armchair', 'boxes', 'lamp']], // desván
   ['shelves', ['fence', 'sideboard', 'fence'], ['bench', 'rug'], ['plant', 'boxes']], // jardín
 ];
-function pickRoom(w, r) {
-  const [sh, back, mid, side] = ROOM_KIT[w], pick = a => a[Math.floor(r() * a.length)], b = back.slice().sort(() => r() - .5).slice(0, 2);
-  b.splice(Math.floor(r() * 3), 0, sh);
-  return { w, mirror: r() < .5, back: b, mid: pick(mid), side: [pick(side), pick(side)] };
+// Tamaño de la habitación por mundo: [muebles de pared (6 de ancho cada uno), bandas de suelo (9 de alto cada una)].
+// Los primeros mundos caben en la pantalla (18×21); los últimos miden 36×39 y hay que acercar y moverse para buscar.
+const ROOM_SIZE = [[3, 1], [3, 1], [4, 1], [4, 1], [5, 1], [5, 1], [5, 2], [5, 2], [6, 3], [6, 3], [6, 3]];
+// cada banda de suelo: lado (3), centro (12), lado, centro… hasta llenar el ancho; lo que sobra, más lados
+function bandRow(W) { const row = []; let x = 0;
+  row.push(['side', x]); x += 3;
+  while (W - x >= 12) { row.push(['mid', x]); x += 12; if (W - x >= 3) { row.push(['side', x]); x += 3 } }
+  while (W - x >= 3) { row.push(['side', x]); x += 3 }
+  return row }
+function pickRoom(w, r, world = w) {
+  const [sh, back, mid, side] = ROOM_KIT[w], pick = a => a[Math.floor(r() * a.length)], [cols, bands] = ROOM_SIZE[Math.min(world, 10)];
+  const RW = cols * 6, RH = 12 + 9 * bands, b = back.slice().sort(() => r() - .5);
+  while (b.length < cols - 1) b.push(pick(back));
+  b.length = cols - 1; b.splice(Math.floor(r() * cols), 0, sh);
+  const pieces = b.map((k, i) => ({ k, x: i * 6, y: 0, at: 'back' }));
+  for (let j = 0; j < bands; j++) bandRow(RW).forEach(([at, x]) => pieces.push({ k: pick(at === 'mid' ? mid : side), x, y: 8 + 9 * j, at }));
+  return { w, mirror: r() < .5, RW, RH, pieces };
 }
 function roomSpots(room) {
-  const out = [], add = (k, x0, y0) => PIECES[k].forEach(([x, y, w, h, f]) => out.push({ x: x0 + x, y: y0 + y, w, h, f }));
-  room.back.forEach((k, i) => add(k, i * 6, 0)); add(room.mid, 3, 8); add(room.side[0], 0, 8); add(room.side[1], 15, 8);
-  out.push({ x: 0, y: 17, w: RW, h: 4, f: 'f' });
-  if (room.mirror) out.forEach(s => s.x = RW - s.x - s.w);
+  const out = [];
+  room.pieces.forEach(({ k, x: x0, y: y0 }) => PIECES[k].forEach(([x, y, w, h, f]) => out.push({ x: x0 + x, y: y0 + y, w, h, f })));
+  out.push({ x: 0, y: room.RH - 4, w: room.RW, h: 4, f: 'f' });
+  if (room.mirror) out.forEach(s => s.x = room.RW - s.x - s.w);
   return out;
 }
 // Montoncitos repartidos por la habitación. Las posiciones son enteras y nunca coinciden, así que dos objetos o se
 // solapan (a 1 o menos: el de después cae encima, capa más alta, y lo tapa) o están a 2 o más y ni se tocan.
 // Cada montón empieza lejos de los demás (3 o más) y crece alrededor; la capa máxima es layers-1.
 function layout(p, r) {
-  const room = pickRoom(p.room, r), spots = roomSpots(room), its = [], top = p.layers - 1;
+  const room = pickRoom(p.room, r, p.world), spots = roomSpots(room), its = [], top = p.layers - 1;
   const cheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   // estantes: cada uno en una balda propia; el de delante a la izquierda y los de detrás asomando a su derecha
   const shelf = spots.filter(s => s.f.includes('p')).sort(() => r() - .5).slice(0, p.piles);
@@ -233,4 +245,4 @@ function makeLevel(l, mode, seed) {
   st.spec = p; st.seconds = p.timer ? Math.ceil(st.items.length * p.sec) + 20 : 0;
   return st;
 }
-if (typeof module !== 'undefined') module.exports = { RW, RH, PIECES, roomSpots, rng, covered, boxShut, canTap, faceUp, fits, tap, arrive, begin, won, left, clone, replay, layout, generate, levelSpec, makeLevel, WORLD_LEN, MECH_AT, MODE_TUNE };
+if (typeof module !== 'undefined') module.exports = { PIECES, pickRoom, roomSpots, rng, covered, boxShut, canTap, faceUp, fits, tap, arrive, begin, won, left, clone, replay, layout, generate, levelSpec, makeLevel, WORLD_LEN, MECH_AT, MODE_TUNE };

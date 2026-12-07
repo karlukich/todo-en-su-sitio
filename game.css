@@ -1,5 +1,5 @@
 /* Todo en su Sitio: la habitación dibujada detrás, los objetos tirados por ella, cestas en la pared y la bandeja abajo */
-.board svg { width: 100%; height: 100%; display: block; touch-action: manipulation; overflow: visible }
+.board svg { width: 100%; height: 100%; display: block; touch-action: none; overflow: visible; cursor: grab }
 #room { clip-path: inset(0 round 17px);
   --wall: color-mix(in srgb, var(--t1) 70%, #FFF8EE); --wall2: color-mix(in srgb, var(--t2) 16%, var(--wall));
   --floor: color-mix(in srgb, var(--t2) 22%, #D9B184); --floor2: color-mix(in srgb, #5A3A20 14%, var(--floor));
@@ -66,3 +66,10 @@
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .it:not(.cov) .sheet { fill: #C9CFDA } }
 :root[data-theme="dark"] .it:not(.cov) .sheet { fill: #C9CFDA }
 .scn .soil { fill: #8A5A3B }
+/* barra de las cestas y botón ⤢ para ver toda la habitación (fijos, no se acercan) */
+.hud .rail { fill: color-mix(in srgb, var(--tray) 80%, transparent) }
+.fitbtn { cursor: pointer } .fitbtn circle { fill: #FFF8EC; stroke: #8B5A2B; stroke-width: .07; opacity: .92 }
+.fitbtn path { fill: none; stroke: #6E4A2A; stroke-width: .12; stroke-linecap: round; stroke-linejoin: round }
+.zhint { pointer-events: none; animation: zhint 6s ease-in forwards } .zhint rect { fill: rgba(40, 24, 14, .82) }
+.zhint text { font: 800 16px Nunito, sans-serif; fill: #FFF8EC }
+@keyframes zhint { 0%, 75% { opacity: 1 } 100% { opacity: 0 } }

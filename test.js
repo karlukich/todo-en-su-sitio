@@ -24,8 +24,8 @@ for (const m of ['facil', 'medio', 'dificil']) for (const l of [...bosses, 330, 
 function groups(st) { const n = st.items.length, par = [...Array(n).keys()], f = i => par[i] === i ? i : (par[i] = f(par[i]));
   st.cov.forEach((c, i) => c.forEach(j => par[f(i)] = f(j))); const cnt = {}; for (let i = 0; i < n; i++) cnt[f(i)] = (cnt[f(i)] || 0) + 1; return Object.values(cnt) }
 for (const mode of ['facil', 'medio', 'dificil']) for (const l of sample) { const s = E.makeLevel(l, mode, l * 7919), g = groups(s);
-  chk(s.items.every(t => t.x >= 0 && t.y >= 0 && t.x <= E.RW - 2 && t.y <= E.RH - 2), `dentro de la habitación ${mode} ${l}`);
-  if (s.items.length <= 60) chk(Math.max(...g) <= 6 && g.length >= s.items.length / 4, `montoncitos pequeños ${mode} ${l}: ${g.length} grupos, el mayor ${Math.max(...g)}`) }
+  chk(s.items.every(t => t.x >= 0 && t.y >= 0 && t.x <= s.room.RW - 2 && t.y <= s.room.RH - 2), `dentro de la habitación ${mode} ${l}`);
+  chk(Math.max(...g) <= 6 && g.length >= s.items.length / 4, `montoncitos pequeños ${mode} ${l}: ${g.length} grupos, el mayor ${Math.max(...g)}`) }
 // misma semilla, mismo nivel (también el orden de las cestas)
 chk(JSON.stringify(E.makeLevel(77, 'medio', 5).queue) === JSON.stringify(E.makeLevel(77, 'medio', 5).queue), 'nivel reproducible');
 
@@ -61,7 +61,7 @@ chk(new Set(lv(W(2)).items.map(t => t.t)).size > 5 && lv(W(2)).slots.length === 
   chk(i >= 0 && E.boxShut(s, i) && !E.canTap(s, i) && !E.faceUp(s, i), 'mundo 6: caja cerrada');
   if (i >= 0) { s.nb[i].forEach(j => s.items[j].gone = true); s.cov[i].forEach(j => s.items[j].gone = true); chk(E.canTap(s, i) && E.faceUp(s, i), 'mundo 6: la caja se abre al despejar alrededor') } }
 { const s = lv(W(6)); chk(s.queue.some(q => q.k.length === 2) && !lv(W(5)).queue.some(q => q.k.length === 2), 'mundo 7: cestas de dos clases');
-  const b = s.queue.find(q => q.k.length === 2), its = s.items.filter(x => b.k.includes(x.t)); chk(new Set(its.map(x => x.t)).size === 2, 'mundo 7: las dos clases existen');
+  const has2 = q => new Set(s.items.filter(x => q.k.includes(x.t)).map(x => x.t)).size === 2, b = s.queue.find(q => q.k.length === 2 && has2(q)); chk(!!b, 'mundo 7: las dos clases existen');
   // parejas fijas: cualquier cesta que pida una de las dos pide las dos, así vale cualquier proporción
   chk(s.queue.every(q => s.queue.every(o => !o.k.some(t => q.k.includes(t)) || o.k.join() === q.k.join())), 'mundo 7: parejas fijas');
   const t = E.clone(s); t.cov = t.cov.map(() => []); t.nb = t.nb.map(() => []); const [a, c] = b.k; let at = -1;

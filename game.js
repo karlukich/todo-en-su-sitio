@@ -4,20 +4,45 @@ const GAME = (() => {
 const NS = 'http://www.w3.org/2000/svg';
 // Unidades del dibujo = las del motor: la habitación mide RW×RH y cada objeto ocupa una celda de 2×2 (su zona de toque).
 // El dibujo mide 1,6–1,72 y se mueve como mucho ±0,06: lo que tapa a otro (a 1 o menos) siempre se solapa con él y lo que
-// no lo tapa (a 2 o más) nunca se toca. Arriba, una tira de cestas; abajo, la bandeja; todo lo demás es la habitación.
-const SLOT = 2.1, BW = 4.4, BH = 2.5, TH = 2.4, JIT = .06;
-let st, svgEl, dynEl, colors = [], hist = [], undos = 0, usedUndo = false, busy = false, run = 0, L = null, look = [], flash = -1, down = null;
+// no lo tapa (a 2 o más) nunca se toca. Arriba, una tira de cestas; abajo, la bandeja (fijas); entre medias, la ventana a la
+// habitación, que se acerca, se aleja y se mueve con la cámara C (escala k y desplazamiento tx, ty).
+// La pantalla mide 18 unidades de ancho como mínimo: con k=1 un objeto ocupa unos 36 px en un móvil de 360 px.
+const SLOT = 2.1, BW = 4.4, BH = 2.5, TH = 2.4, JIT = .06, BASE_W = 18, BASE_H = 21, TAP_PX = 12;
+let st, svgEl, camEl, itsEl, hudEl, colors = [], hist = [], undos = 0, usedUndo = false, busy = false, run = 0, L = null, look = [], flash = -1, hinted = false;
+let C = { k: 1, tx: 0, ty: 0 }, ptrs = new Map(), gest = null, lastTap = null;
 
 function place() {
-  const tw = st.cap * SLOT + .4, kw = st.slots.length * BW, H = BH + RH + TH;
-  const box = svgEl.getBoundingClientRect(), A = box.height / box.width || 1.4, vw = Math.max(RW, kw + .2, H / A), vh = vw * A;
+  const tw = st.cap * SLOT + .4, kw = st.slots.length * BW, H = BH + BASE_H + TH, { RW, RH } = st.room;
+  const box = svgEl.getBoundingClientRect(), A = box.height / box.width || 1.4, vw = Math.max(BASE_W, kw + .2, H / A), vh = vw * A, VH = vh - BH - TH;
   svgEl.setAttribute('viewBox', `0 0 ${vw} ${vh}`);
-  L = { vw, vh, kx: (vw - kw) / 2, rx: (vw - RW) / 2, ry: BH + (vh - H) * .7, tx: (vw - tw) / 2, ty: vh - TH, pn: [0, 0] };
+  const kf = Math.min(vw / RW, VH / RH); // «ajustar»: toda la habitación a la vista
+  L = { vw, vh, VY: BH, VH, kf, kmin: Math.min(kf, 1), kmax: Math.max(3 * kf, 2.5), kx: (vw - kw) / 2, tx: (vw - tw) / 2, ty: vh - TH, pn: [0, 0] };
   st.items.forEach(t => { if (t.pile >= 0) L.pn[t.pile]++ });
+  // al empezar: ajustada si así los objetos se ven grandes; si no, a tamaño normal y centrada
+  C = { k: Math.max(kf, 1), tx: 0, ty: 0 }; C.tx = (vw - RW * C.k) / 2; C.ty = BH + (VH - RH * C.k) / 2; clampCam();
 }
+// la habitación nunca se sale de su ventana: si es más pequeña, centrada; si es más grande, cubre toda la ventana
+function clampCam() {
+  const { vw, VY, VH } = L, { RW, RH } = st.room, k = C.k = Math.min(L.kmax, Math.max(L.kmin, C.k)), w = RW * k, h = RH * k;
+  C.tx = w <= vw ? (vw - w) / 2 : Math.min(0, Math.max(vw - w, C.tx));
+  C.ty = h <= VH ? VY + (VH - h) / 2 : Math.min(VY, Math.max(VY + VH - h, C.ty));
+  if (camEl) camEl.setAttribute('transform', `translate(${n2(C.tx)} ${n2(C.ty)}) scale(${+C.k.toFixed(4)})`);
+}
+// acercar o alejar dejando quieto el punto (ux, uy) de la pantalla
+function zoomAt(k, ux, uy) { const rx = (ux - C.tx) / C.k, ry = (uy - C.ty) / C.k; C.k = Math.min(L.kmax, Math.max(L.kmin, k)); C.tx = ux - rx * C.k; C.ty = uy - ry * C.k; clampCam() }
+const fitCam = () => { C.k = L.kf; clampCam() };
+const toUnits = (cx, cy) => { const b = svgEl.getBoundingClientRect(); return [(cx - b.left) * L.vw / b.width, (cy - b.top) * L.vh / b.height] };
+// lo que hay bajo el dedo: el objeto de más arriba cuya celda contiene el punto (el mismo orden en que se dibujan)
+function itemAt(ux, uy) {
+  if (uy < L.VY || uy > L.VY + L.VH) return -1;
+  const x = (ux - C.tx) / C.k, y = (uy - C.ty) / C.k;
+  return drawOrder().reverse().find(i => { const [cx, cy] = cellOf(i); return x >= cx && x < cx + 2 && y >= cy && y < cy + 2 }) ?? -1;
+}
+const FIT = () => [L.vw - 1.2, L.VY + 1.2];
 // estante: el de delante en su sitio y los de detrás asomando a su derecha
 const backOf = i => { const t = st.items[i]; return t.pile >= 0 ? L.pn[t.pile] - 1 - t.z : 0 };
-const cellOf = i => [L.rx + st.items[i].x, L.ry + st.items[i].y];
+const cellOf = i => [st.items[i].x, st.items[i].y];
+const drawOrder = () => st.items.map((_, i) => i).filter(i => !st.items[i].gone).sort((a, b) => st.items[a].z - st.items[b].z || st.items[a].y - st.items[b].y || st.items[a].x - st.items[b].x);
 function posOf(i) { const [x, y] = cellOf(i), v = look[i], b = backOf(i); return b ? [x + .3 * b, y - .05 * b] : [x + v.jx, y + v.jy] }
 const sizeOf = i => 24 * look[i].sc * (backOf(i) ? .9 : 1);
 const slotPos = k => [L.tx + .2 + k * SLOT + .05, L.ty + .2];
@@ -45,14 +70,16 @@ function basketSVG(s) {
 }
 // hide = objeto que aún va volando
 function draw(hide = -1) {
-  const order = st.items.map((_, i) => i).filter(i => !st.items[i].gone).sort((a, b) => st.items[a].z - st.items[b].z || st.items[a].y - st.items[b].y || st.items[a].x - st.items[b].x);
-  dynEl.innerHTML = order.map(i => objSVG(i, ...cellOf(i))).join('') + st.slots.map((_, s) => basketSVG(s)).join('') +
+  itsEl.innerHTML = drawOrder().map(i => objSVG(i, ...cellOf(i))).join('');
+  const [fx, fy] = FIT();
+  hudEl.innerHTML = `<rect class="rail" x="0" y="0" width="${n2(L.vw)}" height="${BH}"/>` + st.slots.map((_, s) => basketSVG(s)).join('') +
+    `<g class="fitbtn" transform="translate(${n2(fx)} ${n2(fy)})"><circle r=".85"/><path d="M-.45-.1v-.35h.35M.45 .1v.35h-.35M-.45-.45l.3 .3M.45 .45l-.3-.3"/></g>` +
     `<rect class="tray" x="${L.tx}" y="${L.ty}" width="${st.cap * SLOT + .4}" height="${TH}" rx=".4"/>` +
     Array.from({ length: st.cap }, (_, k) => `<rect class="slot" x="${slotPos(k)[0]}" y="${slotPos(k)[1]}" width="2" height="2" rx=".4"/>`).join('') +
     st.tray.map((i, k) => i === hide ? '' : objSVG(i, ...slotPos(k), false)).join('');
 }
 // lo que ve uitest.js: zona de toque y dibujo de cada objeto que queda, en unidades del viewBox
-const view = () => ({ vw: L.vw, vh: L.vh, items: st.items.map((t, i) => {
+const view = () => ({ vw: L.vw, vh: L.vh, vp: [0, L.VY, L.vw, L.VH], k: C.k, tx: C.tx, ty: C.ty, kf: L.kf, kmin: L.kmin, kmax: L.kmax, RW: st.room.RW, RH: st.room.RH, items: st.items.map((t, i) => {
   if (t.gone) return null; const [x, y] = posOf(i), s = sizeOf(i);
   return { hit: [...cellOf(i), 2, 2], box: [x + 1 - s / 2, y + 1 - s / 2, s, s] } }) });
 
@@ -174,26 +201,69 @@ const SIDE = {
 };
 const WALL = ['o-str', 'o-tile', 'o-dot', 'o-str', 'o-pnl', 'o-brk', 'o-dot', 'o-tile', 'o-pln', ''], FLOOR = ['o-chk', 'o-chk', 'o-pln', 'o-pln', 'o-pln', 'o-pln', 'o-pln', 'o-sml', 'o-pln', 'o-gras'];
 function scene(room, seed) {
-  const r = rng(seed), w = room.w, { vw, vh, rx, ry } = L, lit = [], x0 = -rx - .5, x1 = RW + rx + .5, y0 = -ry - .5, y1 = vh - ry + .5;
+  const r = rng(seed), w = room.w, { RW, RH } = room, lit = [], x0 = -40, x1 = RW + 40, y0 = -40, y1 = RH + 40;
   L.pk = Math.floor(r() * 4);
   let s = '';
-  if (w === 9) s += rc('sk ns', x0, y0, x1 - x0, 7.5 - y0, 0) + `<g class="day">${el('sun ns', 15.5, -1, .8)}</g>` + el('cloud ns', 3, -.5, 1.4, .45) + el('cloud ns', 11, 1, 1.1, .35) +
-    pa('hill ns', `M${x0} 6Q5 2 10 5.5T${x1} 4V7.5H${x0}Z`);
-  else s += rc('wl ns', x0, y0, x1 - x0, 7 - y0, 0) + `<rect x="${n2(x0)}" y="${n2(y0)}" width="${n2(x1 - x0)}" height="${n2(7 - y0)}" fill="url(#${WALL[w]})"/>`;
-  s += rc('fl ns', x0, 7, x1 - x0, y1 - 7, 0) + `<rect x="${n2(x0)}" y="7" width="${n2(x1 - x0)}" height="${n2(y1 - 7)}" fill="url(#${FLOOR[w]})"/>`;
-  if (w !== 9) s += rc('wdl', x0, 6.75, x1 - x0, .35, 0) + rc('wd', x0, -ry + .3, x1 - x0, .25, 0); // zócalo y la barra de las cestas
-  if (w === 8) s += pa('roof', `M${x0} ${y0}H4L${x0} 3ZM${x1} ${y0}H14L${x1} 3Z`) + pa('cobweb ln', `M${x0} ${y0 + .5}l1.6 1.6M${x0} ${y0 + 1.2}q.5 0 .6 .6`);
-  s += at(w === 9 ? 1.2 : 1.1, -ry + 1.4, .75, P.clock); // reloj en la pared, junto a las cestas
-  room.back.forEach((k, i) => { s += BACK[k](i * 6, r, lit) });
-  s += MID[room.mid](r, w);
-  room.side.forEach((k, i) => { s += SIDE[k](i ? 15 : 0, r, lit) });
+  if (w === 9) s += rc('sk ns', x0, y0, x1 - x0, 7.5 - y0, 0) + `<g class="day">${el('sun ns', RW - 2.5, -1, .8)}</g>` + el('cloud ns', 3, -.5, 1.4, .45) + el('cloud ns', RW * .6, 1, 1.1, .35) +
+    pa('hill ns', `M${x0} 6Q${RW * .3} 2 ${RW * .55} 5.5T${x1} 4V7.5H${x0}Z`);
+  else s += rc('wl ns', x0, y0, x1 - x0, 7 - y0, 0) + `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${7 - y0}" fill="url(#${WALL[w]})"/>`;
+  s += rc('fl ns', x0, 7, x1 - x0, y1 - 7, 0) + `<rect x="${x0}" y="7" width="${x1 - x0}" height="${y1 - 7}" fill="url(#${FLOOR[w]})"/>`;
+  if (w !== 9) s += rc('wdl', x0, 6.75, x1 - x0, .35, 0); // zócalo
+  if (w === 8) s += pa('roof', `M${x0} ${y0}H4L${x0} 3ZM${x1} ${y0}H${RW - 4}L${x1} 3Z`) + pa('cobweb ln', 'M0 -2l1.6 1.6M0 -1.3q.5 0 .6 .6');
+  s += at(1.1, -1.4, .75, P.clock);
+  // muebles: la misma lista que usó el motor para repartir los objetos; los del suelo se dibujan en su banda
+  room.pieces.forEach(({ k, x, y, at: kind }) => {
+    if (kind === 'back') return s += BACK[k](x, r, lit);
+    const pl = [], tf = `translate(${kind === 'mid' ? x - 3 : 0} ${y - 8})`, g = kind === 'mid' ? MID[k](r, w) : SIDE[k](x, r, pl);
+    s += `<g transform="${tf}">${g}</g>`; if (pl.length) lit.push(`<g transform="${tf}">${pl.join('')}</g>`) });
   // el gato dormido en la franja de delante, y algo de suelo
-  const cats = ['#E8A05C', '#9AA0A6', '#4A3B36', '#F2E6D8'], cx = 2 + r() * 14;
-  s += `<g style="--cat:${cats[Math.floor(r() * 4)]}">${at(cx, 19.6, 1.1, P.cat, r() < .5)}</g>` + (w === 9 ? at(cx > 9 ? 3 : 15, 20, 1, P.can) : w === 7 ? at(cx > 9 ? 3 : 15, 19.5, 1.2, P.duck) : '');
-  if (w === 1 || w === 5 || w === 8) s += at(9, -ry + .6, 1, P.bulb), lit.push(el('glow ns', 9, -ry + 1.4, 3));
-  return `<g transform="translate(${n2(rx + (room.mirror ? RW : 0))} ${n2(ry)})${room.mirror ? ' scale(-1 1)' : ''}">${s}<g class="lit">${lit.join('')}</g></g>` + rc('nite ns', 0, 0, vw, vh, 0);
+  const cats = ['#E8A05C', '#9AA0A6', '#4A3B36', '#F2E6D8'], cx = 2 + r() * (RW - 4), fy = RH - 1.4;
+  s += `<g style="--cat:${cats[Math.floor(r() * 4)]}">${at(cx, fy, 1.1, P.cat, r() < .5)}</g>` + (w === 9 ? at(cx > RW / 2 ? 3 : RW - 3, fy + .4, 1, P.can) : w === 7 ? at(cx > RW / 2 ? 3 : RW - 3, fy - .1, 1.2, P.duck) : '');
+  if (w === 1 || w === 5 || w === 8) for (let bx = RW / 6; bx < RW; bx += RW / 3) s += at(bx, -2, 1, P.bulb), lit.push(el('glow ns', bx, -1.2, 3));
+  return `<g${room.mirror ? ` transform="translate(${RW} 0) scale(-1 1)"` : ''}>${s}${rc('nite ns', x0, y0, x1 - x0, y1 - y0, 0)}<g class="lit">${lit.join('')}</g></g>`;
 }
 
+// Un dedo arrastra, dos pellizcan, la rueda del ratón acerca; un toque quieto (menos de 12 px) coge lo que hay debajo.
+// Doble toque en el suelo vacío o el botón ⤢: ver toda la habitación. Ni arrastrar ni pellizcar cogen nada.
+function gestures(svg) {
+  const pt = e => [e.clientX, e.clientY], upp = () => L.vw / (svg.getBoundingClientRect().width || 1);
+  const two = () => { const [a, b] = [...ptrs.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, m: toUnits((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) } };
+  const startPan = p => { gest.x0 = p[0]; gest.y0 = p[1]; gest.tx = C.tx; gest.ty = C.ty };
+  svg.addEventListener('pointerdown', e => {
+    ptrs.set(e.pointerId, pt(e)); try { svg.setPointerCapture(e.pointerId) } catch (_) {}
+    if (ptrs.size === 1) { gest = { moved: false, multi: false }; startPan(pt(e)) }
+    else if (gest) { gest.multi = gest.moved = true; const t = two(); gest.pinch = { ...t, k: C.k, rx: (t.m[0] - C.tx) / C.k, ry: (t.m[1] - C.ty) / C.k } }
+  });
+  svg.addEventListener('pointermove', e => {
+    if (!ptrs.has(e.pointerId) || !gest) return; ptrs.set(e.pointerId, pt(e));
+    if (ptrs.size >= 2 && gest.pinch) { const t = two(), q = gest.pinch; C.k = Math.min(L.kmax, Math.max(L.kmin, q.k * t.d / q.d)); C.tx = t.m[0] - q.rx * C.k; C.ty = t.m[1] - q.ry * C.k; return clampCam() }
+    if (ptrs.size === 1) { const [x, y] = pt(e);
+      if (!gest.moved && Math.hypot(x - gest.x0, y - gest.y0) > TAP_PX) gest.moved = true;
+      if (gest.moved) { C.tx = gest.tx + (x - gest.x0) * upp(); C.ty = gest.ty + (y - gest.y0) * upp(); clampCam() } }
+  });
+  const end = (e, cancel) => {
+    const had = ptrs.delete(e.pointerId);
+    if (!had) { // toque sin pointerdown (el simulador de uitest.js): manda el elemento tocado
+      if (cancel) return; const g = e.target.closest('.it'); return g && tapItem(+g.dataset.i) }
+    if (ptrs.size === 1 && gest) { gest.pinch = null; startPan([...ptrs.values()][0]); return } // queda un dedo: sigue moviendo
+    if (ptrs.size || !gest) return;
+    const g0 = gest; gest = null;
+    if (cancel || g0.moved || g0.multi || Math.hypot(e.clientX - g0.x0, e.clientY - g0.y0) > TAP_PX) return;
+    tapAt(e.clientX, e.clientY);
+  };
+  svg.addEventListener('pointerup', e => end(e));
+  svg.addEventListener('pointercancel', e => end(e, true));
+  svg.addEventListener('wheel', e => { e.preventDefault(); const [ux, uy] = toUnits(e.clientX, e.clientY); zoomAt(C.k * Math.exp(-e.deltaY * .0015), ux, uy) }, { passive: false });
+}
+function tapAt(cx, cy) {
+  const [ux, uy] = toUnits(cx, cy), [fx, fy] = FIT();
+  if (Math.hypot(ux - fx, uy - fy) < 1.1) return fitCam();
+  const i = itemAt(ux, uy);
+  if (i >= 0) { lastTap = null; return tapItem(i) }
+  const now = performance.now();
+  if (lastTap && now - lastTap.t < 350 && Math.hypot(cx - lastTap.x, cy - lastTap.y) < 30) { lastTap = null; return fitCam() }
+  lastTap = { t: now, x: cx, y: cy };
+}
 function hud() {
   const n = st.items.length, rest = left(st);
   S.hud({ progress: 1 - rest / n, count: String(rest), badge: undos, actionOff: !undos || !hist.length || busy,
@@ -223,7 +293,7 @@ function tapItem(i) {
   if (S.done || busy || !st.items[i] || st.items[i].gone) return;
   if (boxShut(st, i) && !covered(st, i)) { S.sfx('bump'); S.buzz(30); return S.tip('Esta caja se abre cuando quitas todo lo que tiene alrededor.') }
   if (!canTap(st, i)) return S.sfx('soft');
-  const before = clone(st), from = posOf(i), slots = st.slots.slice(), k = st.tray.length, res = tap(st, i);
+  const before = clone(st), from = posOf(i).map((v, k) => k ? C.ty + v * C.k : C.tx + v * C.k), slots = st.slots.slice(), k = st.tray.length, res = tap(st, i);
   if (res.full) { S.sfx('bump'); S.shake();
     return S.end(false, { why: 'full', title: '¡Bandeja llena!', sub: `Ya no cabía nada más y ninguna cesta pedía ${plural(st.items[i].t, 2)}. Mira qué piden las cestas antes de tocar.` }) }
   hist.push(before); S.stat('items'); S.sfx(res.slot >= 0 ? 'drop' : 'pick'); S.buzz(8); flash = -1;
@@ -261,20 +331,25 @@ return {
   ],
   introSprite: (c, i) => `<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" fill="#FFF8EC" stroke="${c}" stroke-width="2"/><g class="sym" transform="translate(20 20) scale(1.15) translate(-12 -12)" style="--c:${c}">${ITEM_SVG[i % ITEM_SVG.length]}</g></svg>`,
   build(ctx) {
-    run++; st = makeLevel(ctx.level, ctx.mode, ctx.seed); hist = []; usedUndo = false; busy = false; flash = -1; down = null;
+    run++; st = makeLevel(ctx.level, ctx.mode, ctx.seed); hist = []; usedUndo = false; busy = false; flash = -1;
     undos = ctx.daily ? 3 : st.spec.undos;
     // el aspecto de cada objeto (giro, tamaño, empujoncito) sale de su propia semilla: no toca la del nivel
     const r = rng((+ctx.seed || 1) * 13 + ctx.level);
     look = st.items.map(() => ({ rot: Math.round((r() - .5) * 32), sc: .0667 + r() * .005, jx: (r() - .5) * 2 * JIT, jy: (r() - .5) * 2 * JIT }));
     ctx.el.innerHTML = '<svg id="room" role="img" aria-label="Habitación con objetos por ordenar"></svg>'; svgEl = ctx.el.firstChild;
-    place();
-    svgEl.innerHTML = `<g class="scn">${DEFS}${scene(st.room, Math.floor(r() * 1e9))}</g><g class="dyn"></g>`; dynEl = svgEl.lastChild;
-    // arrastrar el dedo no cuenta como toque
-    svgEl.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY] });
-    svgEl.addEventListener('pointerup', e => { const d = down; down = null;
-      if (d && e.clientX !== undefined && Math.hypot(e.clientX - d[0], e.clientY - d[1]) > 12) return;
-      const g = e.target.closest('.it'); if (g) tapItem(+g.dataset.i) });
+    const mk = c => { const g = document.createElementNS(NS, 'g'); g.setAttribute('class', c); return g };
+    camEl = mk('cam'); itsEl = mk('its'); hudEl = mk('hud'); const scn = mk('scn');
+    camEl.append(scn, itsEl); svgEl.append(camEl, hudEl);
+    place(); scn.innerHTML = DEFS + scene(st.room, Math.floor(r() * 1e9)); clampCam();
+    ptrs = new Map(); gest = null; lastTap = null;
+    gestures(svgEl);
     colors = S.skin().colors; draw(); hud();
+    // la primera vez que la habitación no cabe entera, cómo se mueve uno por ella: un cartel dentro del tablero que se
+    // desvanece solo (en la línea de ayuda cambiaría el alto del tablero después de medirlo)
+    if (!hinted && (st.room.RW * C.k > L.vw + .01 || st.room.RH * C.k > L.VH + .01)) { hinted = true;
+      const g = mk('zhint'), y = L.VY + L.VH - 3.3;
+      g.innerHTML = `<rect x="${n2(L.vw / 2 - 7.5)}" y="${n2(y)}" width="15" height="2.6" rx="1.3"/><g transform="translate(${n2(L.vw / 2)} ${n2(y + 1.15)}) scale(.045)"><text text-anchor="middle">Pellizca para acercar o alejar</text><text y="20" text-anchor="middle">· arrastra para moverte ·</text></g>`;
+      svgEl.append(g) }
     return { seconds: st.seconds };
   },
   action: undo, dbg: () => (st.view = view(), st),
