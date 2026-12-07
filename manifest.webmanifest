@@ -1,0 +1,16 @@
+{
+  "name": "Todo en su Sitio",
+  "short_name": "En su Sitio",
+  "description": "Ordena la Casa del Almendro antes de que llegue la visita.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#FFF4E6",
+  "theme_color": "#B5653B",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

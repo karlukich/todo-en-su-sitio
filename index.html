@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F06595">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="En su Sitio">
+<title>Todo en su Sitio</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Nunito:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="shell.css">
+<link rel="stylesheet" href="game.css">
+</head>
+
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="heart" viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.3 3 4.5 6.7 4.5c2.2 0 3.6 1.2 4.3 2.4h2c.7-1.2 2.1-2.4 4.3-2.4 3.7 0 5.8 3.8 4.3 7.3C19.5 16.4 12 21 12 21z" fill="#FF5C8A"/><path d="M6.5 7.2c-1.2.2-2 1.2-2 2.4" stroke="#fff" stroke-width="1.6" stroke-linecap="round" fill="none" opacity=".7"/></symbol>
+    <symbol id="star" viewBox="0 0 24 24"><path d="M12 2.5l2.9 6 6.6.8-4.9 4.6 1.3 6.5L12 17.2l-5.9 3.2 1.3-6.5L2.5 9.3l6.6-.8z" fill="var(--gold)" stroke="color-mix(in srgb, var(--gold) 70%, #6b3a00)" stroke-width="1.2" stroke-linejoin="round"/></symbol>
+    <symbol id="star0" viewBox="0 0 24 24"><path d="M12 2.5l2.9 6 6.6.8-4.9 4.6 1.3 6.5L12 17.2l-5.9 3.2 1.3-6.5L2.5 9.3l6.6-.8z" fill="var(--cell)" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+<div class="intro" id="intro">
+  <div class="sky" id="introSky" aria-hidden="true"></div>
+  <div class="land" id="introLand" aria-hidden="true"></div>
+  <div class="top"><button type="button" class="who hub" id="iHub" onclick="location.href='../juegos/'" aria-label="Volver a todos los juegos"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg><span>Juegos</span></button><button class="who" id="iWho" aria-label="Cambiar de jugador"><span class="av" id="iWhoAv"></span><span id="iWhoName">¿Quién juega?</span></button></div>
+  <div class="mid">
+    <h2 class="logo" id="logo"></h2>
+    <p class="tagline" id="tagline"></p>
+  </div>
+  <div class="actions">
+    <button class="primary play" id="iPlay">Jugar<small id="iPlaySub"></small></button>
+    <div class="row">
+      <button id="iMap"><svg viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>Mapa</button>
+      <button id="iExtras"><svg viewBox="0 0 24 24"><circle cx="12" cy="14" r="6"/><path d="M8.5 9.2 6 2h4l2 5 2-5h4l-2.5 7.2"/></svg>Extras</button>
+      <button id="iDaily"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>Diario</button>
+    </div>
+  </div>
+</div>
+<div class="backdrop" id="backdrop" aria-hidden="true"></div>
+<div class="app">
+  <header>
+    <h1 id="home" role="button" tabindex="0" aria-label="Volver a la pantalla de inicio"></h1>
+    <span class="pill" id="lvl">Nivel 1</span>
+    <button class="who" id="bWho" aria-label="Cambiar de jugador"><span class="av" id="whoAv"></span><span id="whoName"></span></button>
+  </header>
+  <div class="status">
+    <div class="hearts" id="lives" role="img" aria-label="3 vidas"></div>
+    <div class="progress" aria-hidden="true"><i id="prog"></i></div>
+    <span class="count" id="count" aria-label="Quedan"></span>
+    <span class="pill meter" id="meter" hidden></span>
+  </div>
+  <div class="tip" id="tip"></div>
+  <div class="stage"><div class="board" id="board"></div></div>
+  <nav class="bar">
+    <button id="bAction"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg><span id="actLabel">Pista</span><span class="badge" id="hints"></span></button>
+    <button id="bRestart" aria-label="Reiniciar"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Reiniciar</button>
+    <button id="bLevels" aria-label="Mapa"><svg viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>Mapa</button>
+    <button id="bDaily" aria-label="Reto diario"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/><path d="M12 13.5l1 2 2.2.3-1.6 1.5.4 2.2-2-1.1-2 1.1.4-2.2-1.6-1.5 2.2-.3z"/></svg>Diario</button>
+  </nav>
+</div>
+
+<div class="modal" id="mEnd"><div class="sheet">
+  <span class="pill" id="endTag" style="justify-self:center">Nivel 1</span>
+  <div class="stars" id="endStars"></div>
+  <h2 id="endTitle">¡Hecho!</h2>
+  <div class="sub" id="endSub"></div>
+  <div class="newmedal" id="endMedal" role="status"></div>
+  <div class="row"><button id="bRetry">Repetir</button><button class="primary" id="bNext">Siguiente</button></div>
+</div></div>
+
+<div class="modal" id="mPlayers"><div class="sheet">
+  <h2>¿Quién juega?</h2>
+  <div class="players" id="playerList"></div>
+  <div id="modeBox" class="modebox">
+    <fieldset class="seg">
+      <legend id="modeLegend"></legend>
+      <label><input type="radio" name="cmode" value="facil">Fácil<small></small></label>
+      <label><input type="radio" name="cmode" value="medio">Medio<small></small></label>
+      <label><input type="radio" name="cmode" value="dificil">Difícil<small></small></label>
+    </fieldset>
+    <div class="sub" id="modeWarn" role="alert"></div>
+    <div class="row" id="modeConfirm" hidden><button type="button" id="bModeNo">No</button><button type="button" class="primary" id="bModeYes">Sí, reiniciar</button></div>
+  </div>
+  <form id="fNew" autocomplete="off" style="display:grid;gap:12px">
+    <fieldset class="seg">
+      <legend>Jugador nuevo: ¿en qué modo juega la historia?</legend>
+      <label><input type="radio" name="mode" value="facil" checked>Fácil<small></small></label>
+      <label><input type="radio" name="mode" value="medio">Medio<small></small></label>
+      <label><input type="radio" name="mode" value="dificil">Difícil<small></small></label>
+    </fieldset>
+    <div class="row">
+      <input id="newName" maxlength="16" placeholder="Nombre" aria-label="Nombre del jugador nuevo">
+      <button class="primary" type="submit">Añadir</button>
+    </div>
+  </form>
+  <div class="sub" id="pErr" role="alert"></div>
+  <button id="bPClose">Cerrar</button>
+</div></div>
+
+<div class="modal" id="mLevels"><div class="sheet mapsheet">
+  <div class="mapnav"><button id="mPrev" aria-label="Mundo anterior"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2 id="mapTitle">Mapa</h2><button id="mNext" aria-label="Mundo siguiente"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></div>
+  <div class="map" id="levelList"></div>
+  <button id="bClose">Cerrar</button>
+</div></div>
+
+<div class="modal" id="mExtras"><div class="sheet mapsheet">
+  <h2>Extras</h2>
+  <div class="extras" id="extrasBody"></div>
+  <button id="bXClose">Cerrar</button>
+</div></div>
+
+<div class="modal" id="mStory"><div class="sheet storysheet">
+  <div class="scene" id="stScene" aria-hidden="true"></div>
+  <span class="pill" id="stTag" style="justify-self:center">Capítulo 1</span>
+  <h2 id="stTitle"></h2>
+  <p id="stText"></p>
+  <button class="primary" id="bStory">¡Vamos!</button>
+</div></div>
+
+<script src="engine.js"></script>
+<script src="worlds.js"></script>
+<script src="game.js"></script>
+<script src="shell.js"></script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+/* Todo en su Sitio: objetos sobre tarjetas, tapados más oscuros, cestas de mimbre arriba y la bandeja abajo */
+.board svg { width: 100%; height: 100%; display: block; touch-action: manipulation; overflow: visible }
+.tile { cursor: pointer }
+.tile .side, .tt .side { fill: color-mix(in srgb, var(--t2) 40%, #6b4a3a) }
+.tile .face, .tt .face { fill: #FFF8EC; stroke: color-mix(in srgb, var(--ink) 25%, transparent); stroke-width: .05 }
+.tile.cov { cursor: default }
+.tile .shade { fill: rgba(40, 22, 10, .45); pointer-events: none }
+.sym * { fill: var(--c); stroke: #3B2A20; stroke-width: 1.2; stroke-linejoin: round; stroke-linecap: round }
+.sym .k { fill: none; stroke: rgba(255, 255, 255, .85) } .sym .k.b { stroke: #3B2A20; stroke-width: 2.2 }
+.sym .h, .sym .h * { fill: #3B2A20; stroke: none }
+.sym .w { fill: #fff } .sym .n { stroke: none } .sym .wd { fill: #E3B77A } .sym .pk { fill: #F4A3B5 } .sym .g { fill: #6AAE4F }
+.tile .sheet { fill: #F2F5FA; stroke: #9AA8BF; stroke-width: .05 } .tile .fold { fill: none; stroke: #B8C3D6; stroke-width: .05 }
+.tile .box { fill: #C8925A; stroke: #7a5230; stroke-width: .05 } .tile .lid { fill: #B07A46; stroke: #7a5230; stroke-width: .05 } .tile .tape { fill: #E9C46A }
+.plank { fill: #8B5A2B }
+.basket .wick { fill: #D9A65E; stroke: #8B5A2B; stroke-width: .08; stroke-linejoin: round }
+.basket .weave, .basket .handle { fill: none; stroke: #8B5A2B; stroke-width: .08; stroke-linecap: round }
+.basket .label { fill: #FFF8EC; stroke: #8B5A2B; stroke-width: .06 }
+.basket .cnt { font: 800 13px Nunito, sans-serif; fill: #4e2f12 }
+.bempty { fill: none; stroke: color-mix(in srgb, var(--ink) 25%, transparent); stroke-width: .06; stroke-dasharray: .25 .2 }
+.tray { fill: color-mix(in srgb, var(--t1) 30%, var(--cell)); stroke: color-mix(in srgb, var(--t2) 50%, #6b4a3a); stroke-width: .08 }
+.slot { fill: color-mix(in srgb, var(--ink) 8%, transparent) }
