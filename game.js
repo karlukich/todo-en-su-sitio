@@ -1,4 +1,6 @@
 // Todo en su Sitio: la habitación dibujada, los objetos tirados por ella, cestas, bandeja y animaciones.
+// una habitación de día: este juego va siempre en claro, aunque el móvil esté en modo oscuro
+document.documentElement.dataset.theme = 'light'; document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#FFF6EE');
 // Las reglas están en engine.js; el armazón (shell.js) pone el resto.
 const GAME = (() => {
 const NS = 'http://www.w3.org/2000/svg';
