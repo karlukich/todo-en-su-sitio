@@ -29,7 +29,7 @@ chk(Object.values(JSON.parse(H.store['ordena.p.Ana.stars'])).every(s => s === 3)
           if (c !== ov(g.box, v.items[j].box)) bad.push(`${mode} ${l} ${i}/${j} ${c ? 'tapado sin solape' : 'solape sin tapar'}`) }) });
       // relleno: muchas cosas que no se cogen, sin tocar nunca la celda ni el dibujo de un objeto
       const hits = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
-      if (v.clutter.length < Math.max(40, 3 * s.items.length)) bad.push(`${mode} ${l} poco relleno: ${v.clutter.length} para ${s.items.length}`);
+      if (v.clutter.length < Math.max(30, 2 * s.items.length)) bad.push(`${mode} ${l} poco relleno: ${v.clutter.length} para ${s.items.length}`);
       v.clutter.forEach((c, q) => { if (v.items.some(g => g && (hits(c, g.hit) || hits(c, g.box)))) bad.push(`${mode} ${l} relleno ${q} toca un objeto`) });
       if (mode === 'facil' && [1, 151, 300].includes(l)) console.log(`relleno nivel ${l}: ${v.clutter.length} cosas, ${s.items.length} objetos, habitación ${v.RW}×${v.RH}`) } }
   chk(n > 300 && !bad.length, `geometría de la habitación (${n} objetos): ${bad.slice(0, 5).join(' · ')}`);

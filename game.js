@@ -59,7 +59,7 @@ function objSVG(i, x, y, board = true) {
   const [dx, dy] = board ? posOf(i).map((v, k) => n2(v - cellOf(i)[k])) : [0, 0];
   return `<g class="${board ? 'it' : 'tt'}${cov ? ' cov' : ''}${board && i === flash ? ' back' : ''}" ${board ? `data-i="${i}"` : ''} transform="translate(${n2(x)} ${n2(y)})">` +
     (board ? '<rect class="hit" width="2" height="2"/>' : '') + (board && i === flash ? '<circle class="halo" cx="1" cy="1" r="1.05"/>' : '') +
-    `<g transform="translate(${dx} ${dy})"><ellipse class="shd" cx="1" cy="1.72" rx=".74" ry=".2"/>` + (up ? symbol(t.t, sc, rot) : `<g transform="rotate(${rot / 2} 1 1)">${shut ? BOX : SHEET}</g>`) + '</g></g>';
+    `<g transform="translate(${dx} ${dy})"><ellipse class="shd" cx="1" cy="${n2(1 + .72 * sc / .0785)}" rx="${n2(.74 * sc / .0785)}" ry=".2"/>` + (up ? symbol(t.t, sc, rot) : `<g transform="rotate(${rot / 2} 1 1)">${shut ? BOX : SHEET}</g>`) + '</g></g>';
 }
 // cesta: mimbre colgada de la barra, con una etiqueta que enseña lo que pide y cuántos lleva (cabe en BH)
 function basketSVG(s) {
@@ -202,7 +202,7 @@ const SIDE = {
   lamp: (x, r, lit) => { lit.push(el('glow ns', x + 1.5, 8, 2.6)); return at(x + 1.5, 13, 1.5, P.lamp) },
 };
 const WALL = ['o-str', 'o-tile', 'o-dot', 'o-str', 'o-pnl', 'o-brk', 'o-dot', 'o-tile', 'o-pln', ''], FLOOR = ['o-chk', 'o-chk', 'o-pln', 'o-pln', 'o-pln', 'o-pln', 'o-pln', 'o-sml', 'o-pln', 'o-gras'];
-function scene(room, seed) {
+function scene(room, seed, under = '') {
   const r = rng(seed), w = room.w, { RW, RH } = room, lit = [], x0 = -40, x1 = RW + 40, y0 = -40, y1 = RH + 40;
   L.pk = Math.floor(r() * 4);
   let s = '';
@@ -213,6 +213,8 @@ function scene(room, seed) {
   if (w !== 9) s += rc('wdl', x0, 6.75, x1 - x0, .35, 0); // zócalo
   if (w === 8) s += pa('roof', `M${x0} ${y0}H4L${x0} 3ZM${x1} ${y0}H${RW - 4}L${x1} 3Z`) + pa('cobweb ln', 'M0 -2l1.6 1.6M0 -1.3q.5 0 .6 .6');
   s += at(1.1, -1.4, .75, P.clock);
+  // relleno que asoma por detrás de los muebles (en coordenadas del motor: deshace el espejo)
+  if (under) s += room.mirror ? `<g transform="translate(${RW} 0) scale(-1 1)">${under}</g>` : under;
   // muebles: la misma lista que usó el motor para repartir los objetos; los del suelo se dibujan en su banda
   room.pieces.forEach(({ k, x, y, at: kind }) => {
     if (kind === 'back') return s += BACK[k](x, r, lit);
@@ -255,30 +257,50 @@ const CLUT_SVG = [
   '<path class="k b" d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/><path d="M3.5 10h17l-1.6 11.2H5.1z"/><rect class="wd" x="10.4" y="12.6" width="3.2" height="2.2" rx=".5"/>', // bolso
 ];
 const CLUT_DEFS = '<defs>' + CLUT_SVG.map((d, k) => `<symbol id="o-c${k}" class="sym" viewBox="0 0 24 24" overflow="visible">${d}</symbol>`).join('') + '</defs>';
-const CLUT_C = ['#E8505B', '#3F6FD8', '#D4A017', '#C2185B', '#E8702A', '#8D5A3B', '#7E57C2', '#3FA34D', '#607D8B', '#1C9FB8', '#F4A3B5', '#E3B77A'];
-// dónde: primero en los sitios de los muebles (baldas, mesa, cama, sofá…), luego por todo el suelo y, si aún falta, colgado
-// en la pared; nunca toca la celda ni el dibujo de un objeto (con margen) y entre ellos se apilan más cuanto más hay que meter
+const CLUT_C = ['#E8505B', '#3F6FD8', '#D4A017', '#C2185B', '#E8702A', '#8D5A3B', '#7E57C2', '#3FA34D', '#607D8B', '#1C9FB8', '#F4A3B5', '#E3B77A', '#2E7D6B', '#B0B8C0', '#FFD166', '#9C4F96'];
+// tamaño de cada cosa (1 = como un objeto que se coge): dice qué cosas son chiquitas (llaves, dados, cartas), cuáles
+// medianas y cuáles grandes (paraguas, bolsos, radio)
+const CLUT_SZ = [1, .85, .5, .6, .9, 1.1, 1.2, .75, .7, 1.2, 1.4, .55, .7, .45, .65, .55, .55, .55, .6, .6, 1.6, 1.3, .6, 1.35];
+const CLUT_LONG = new Set([0, 2, 10, 12, 14, 17, 20]); // las alargadas a veces están tumbadas
+// se parecen a una clase que se coge (tarro-taza, cinta-plato, bufanda-calcetín, vela-lápiz, paraguas y peonza-lámpara):
+// solo salen en niveles donde esa clase no está, para que nunca se confundan con lo que hay que buscar
+const CLUT_LIKE = { 1: 1, 15: 2, 10: 3, 12: 6, 20: 9, 22: 9 };
+// dónde: en los sitios de los muebles (baldas, mesa, cama, sofá…), por el suelo y colgado en la pared; sin rejilla y nunca
+// toca la celda ni el dibujo de un objeto. Tamaños alrededor del de los objetos, para que no destaquen por grandes: primero
+// las grandes (~20 %, donde quepan), luego las medianas (0,8–1,3 veces un objeto, la mayoría) y al final unas pocas chiquitas
 function clutter(seed) {
-  const r = rng(seed), { RW, RH } = st.room, keep = view().items.flatMap(g => [g.hit, g.box]), M = .06, out = [], got = new Map();
-  const want = Math.max(Math.ceil(3.6 * st.items.length), Math.round(44 * RW * RH / 378));
+  const r = rng(seed), { RW, RH } = st.room, V = view().items, keep = V.flatMap(g => [g.hit, g.box]), M = .02, out = [], got = new Map();
+  const n = st.items.length, least = Math.max(30, 2 * n), want = Math.max(least, Math.round(80 * RW * RH / 378)), used = new Set(st.items.map(t => t.t));
+  const T = st.items.reduce((a, t, i) => t.pile < 0 ? [a[0] + V[i].box[2], a[1] + 1] : a, [0, 0]).reduce((s, c) => s / c); // tamaño medio de un objeto suelto
+  const kinds = CLUT_SZ.map((_, k) => k).filter(k => !used.has(CLUT_LIKE[k])), cls = (lo, hi) => kinds.filter(k => CLUT_SZ[k] >= lo && CLUT_SZ[k] < hi);
+  const pal = [...CLUT_C, ...S.skin().colors], pick = a => a[Math.floor(r() * a.length)];
   // libre para un dibujo de media b: dentro de la habitación y lejos (M) de la celda y el dibujo de cada objeto
   // (por casillas de 1,5: cada objeto se apunta en las que toca con holgura; así cientos de cosas se colocan rápido)
   const Q = 1.5, key = (x, y) => Math.floor(x / Q) * 4096 + Math.floor(y / Q), near = new Map(), put = (x, y, v) => { const c = key(x, y); near.has(c) ? near.get(c).push(v) : near.set(c, [v]) };
-  keep.forEach(k => { for (let x = k[0] - Q; x < k[0] + k[2] + 2 * Q; x += Q) for (let y = k[1] - Q; y < k[1] + k[3] + 2 * Q; y += Q) put(x, y, k) });
+  keep.forEach(k => { for (let x = k[0] - 2 * Q; x < k[0] + k[2] + 3 * Q; x += Q) for (let y = k[1] - 2 * Q; y < k[1] + k[3] + 3 * Q; y += Q) put(x, y, k) });
   const free = (x, y, b) => x >= b && y >= b && x <= RW - b && y <= RH - b && !(near.get(key(x, y)) || []).some(k => x + b + M > k[0] && x - b - M < k[0] + k[2] && y + b + M > k[1] && y - b - M < k[1] + k[3]);
-  const grid = (x0, y0, x1, y1) => { const a = []; for (let x = x0; x <= x1 + 1e-9; x += .25) for (let y = y0; y <= y1 + 1e-9; y += .25) a.push([x, y]); return a.filter(([x, y]) => free(x, y, .8)).sort(() => r() - .5) };
+  const grid = (x0, y0, x1, y1) => { const a = []; for (let x = x0; x <= x1 + 1e-9; x += .25) for (let y = y0; y <= y1 + 1e-9; y += .25) a.push([x + (r() - .5) * .4, y + (r() - .5) * .4]); return a.filter(([x, y]) => free(x, y, .3)).sort(() => r() - .5) };
   const main = [...roomSpots(st.room).flatMap(s => grid(s.x + 1, s.y + 1, s.x + s.w - 1, s.y + s.h - 1)).sort(() => r() - .5), ...grid(1, 8, RW - 1, RH - 1)], wall = grid(1, 1, RW - 1, 7.75);
-  for (const [cand, gap] of [[main, 1.35], [main, 1.1], [main, .9], [main, .7], [main, .5], [wall, .9], [wall, .5]]) for (const [x, y] of cand) {
-    if (out.length >= want) break;
-    if ([-Q, 0, Q].some(dx => [-Q, 0, Q].some(dy => (got.get(key(x + dx, y + dy)) || []).some(c => Math.abs(c.x - x) < gap && Math.abs(c.y - y) < gap)))) continue;
-    const sc = .074 + r() * .005, rot = Math.round((r() - .5) * 16), a = Math.abs(rot) * Math.PI / 180, b = 24 * sc * (Math.cos(a) + Math.sin(a));
-    if (!free(x, y, b / 2)) continue;
-    const c = { x, y, sc, rot, box: [x - b / 2, y - b / 2, b, b], k: Math.floor(r() * CLUT_SVG.length), c: CLUT_C[Math.floor(r() * CLUT_C.length)] };
-    out.push(c); const g = key(x, y); got.has(g) ? got.get(g).push(c) : got.set(g, [c]);
-  }
-  return out.sort((a, b) => a.y - b.y || a.x - b.x);
+  // una cosa de clase k y m veces el tamaño de un objeto en (x, y): giro (a veces tumbada) y la caja que ocupa ya girada
+  const make = (x, y, k, m) => {
+    const sc = T * m / 24, rot = CLUT_LONG.has(k) && r() < .35 ? (r() < .5 ? -90 : 90) + Math.round((r() - .5) * 30) : Math.round((r() - .5) * 80);
+    const a = Math.abs(rot) * Math.PI / 180, b = 24 * sc * (Math.abs(Math.cos(a)) + Math.sin(a)) * .92; // las esquinas del cuadro casi nunca tienen dibujo
+    return free(x, y, b / 2) ? { x, y, sc, rot, b, box: [x - b / 2, y - b / 2, b, b], k, c: pick(pal) } : null };
+  const add = c => { out.push(c); const g = key(c.x, c.y); got.has(g) ? got.get(g).push(c) : got.set(g, [c]) };
+  // se solapan un poco entre ellas (ov: cuánto de su tamaño pueden pisarse)
+  const crowd = (c, ov) => [-Q, 0, Q].some(dx => [-Q, 0, Q].some(dy => (got.get(key(c.x + dx, c.y + dy)) || []).some(o => Math.max(Math.abs(o.x - c.x), Math.abs(o.y - c.y)) < (1 - ov) * (o.b + c.b) / 2)));
+  const big = cls(1.25, 9), med = cls(.6, 1.25), tiny = cls(0, .6);
+  for (const [ks, lo, hi, quota, ovs, cands] of [[big, 1.3, 1.7, .2 * want, [.15, .3], [main, wall]], [med, .8, 1.3, .8 * want, [.15, .3, .4], [main, wall]], [tiny, .45, .65, want, [.3], [main, wall]], [tiny, .45, .65, least, [.5], [main, wall]]])
+    for (const ov of ovs) for (const cand of cands) for (const [x, y] of cand) {
+      if (out.length >= quota) break;
+      const c = make(x, y, pick(ks), lo + r() * (hi - lo)); if (c && !crowd(c, ov)) add(c) }
+  // lo que queda junto a un mueble (no encima) se dibuja detrás de él y asoma por el borde
+  const spots = roomSpots(st.room), on = c => spots.some(s => c.x > s.x && c.x < s.x + s.w && c.y > s.y && c.y < s.y + s.h);
+  const furn = st.room.pieces.filter(p => p.at !== 'back' && p.k !== 'rug').map(p => { const w = p.at === 'mid' ? 12 : 3; return [st.room.mirror ? RW - p.x - w : p.x, p.y, w, 9] });
+  out.forEach(c => c.behind = !on(c) && furn.some(f => c.box[0] < f[0] + f[2] && f[0] < c.box[0] + c.b && c.box[1] < f[1] + f[3] && f[1] < c.box[1] + c.b) && r() < .5);
+  return out.sort((a, b) => a.y + a.b / 2 - b.y - b.b / 2 || a.x - b.x);
 }
-const clutSVG = cl => CLUT_DEFS + cl.map(c => `<ellipse class="shd" cx="${n2(c.x)}" cy="${n2(c.y + .72)}" rx=".74" ry=".2"/>` +
+const clutSVG = cl => cl.map(c => `<ellipse class="shd ns" cx="${n2(c.x)}" cy="${n2(c.y + .4 * c.b)}" rx="${n2(.4 * c.b)}" ry="${n2(.1 * c.b + .05)}"/>` +
   `<use href="#o-c${c.k}" width="24" height="24" transform="translate(${n2(c.x)} ${n2(c.y)}) rotate(${c.rot}) scale(${+c.sc.toFixed(4)}) translate(-12 -12)" style="--c:${c.c}"/>`).join('');
 
 // Un dedo arrastra, dos pellizcan, la rueda del ratón acerca; un toque quieto (menos de 12 px) coge lo que hay debajo.
@@ -394,13 +416,17 @@ return {
     // el aspecto de cada objeto (giro, tamaño, empujoncito) sale de su propia semilla: no toca la del nivel
     const r = rng((+ctx.seed || 1) * 13 + ctx.level);
     look = st.items.map(() => ({ rot: Math.round((r() - .5) * 32), sc: .076 + r() * .005, jx: (r() - .5) * 2 * JIT, jy: (r() - .5) * 2 * JIT }));
+    // tamaños distintos (0,7–1) para que no destaquen por iguales; con su propia semilla, así la escena no cambia. Los de un
+    // estante no: se asoman unos detrás de otros y tienen que seguir solapándose
+    const rv = rng((+ctx.seed || 1) * 13 + ctx.level + 1); look.forEach((v, i) => { const f = .7 + .3 * rv(); if (st.items[i].pile < 0) v.sc *= f });
     ctx.el.innerHTML = '<svg id="room" role="img" aria-label="Habitación con objetos por ordenar"></svg>'; svgEl = ctx.el.firstChild;
     const mk = c => { const g = document.createElementNS(NS, 'g'); g.setAttribute('class', c); return g };
     camEl = mk('cam'); itsEl = mk('its'); hudEl = mk('hud'); const scn = mk('scn'), cl = mk('clut');
     camEl.append(scn, cl, itsEl); svgEl.append(camEl, hudEl);
-    place(); scn.innerHTML = DEFS + scene(st.room, Math.floor(r() * 1e9)); clampCam();
-    // el relleno, fijo por nivel (su propia semilla) y encima de la escena: no se oscurece de noche como lo tapado
-    clut = []; clut = clutter((+ctx.seed || 1) * 29 + ctx.level * 7 + 3); cl.innerHTML = clutSVG(clut);
+    place(); clut = []; clut = clutter((+ctx.seed || 1) * 29 + ctx.level * 7 + 3);
+    scn.innerHTML = DEFS + scene(st.room, Math.floor(r() * 1e9), clutSVG(clut.filter(c => c.behind))); clampCam();
+    // el relleno va encima de la escena (salvo lo que asoma tras un mueble), con brillo normal: no parece tapado
+    cl.innerHTML = CLUT_DEFS + clutSVG(clut.filter(c => !c.behind));
     ptrs = new Map(); gest = null; lastTap = null;
     gestures(svgEl);
     colors = S.skin().colors; draw(); hud();
