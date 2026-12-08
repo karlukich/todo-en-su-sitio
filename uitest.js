@@ -26,7 +26,12 @@ chk(Object.values(JSON.parse(H.store['ordena.p.Ana.stars'])).every(s => s === 3)
       s.items.forEach((t, i) => { const g = v.items[i];
         if (can(i)) { n++; const [x, y, w, h] = g.hit; if (x < 0 || y < 0 || x + w > v.RW || y + h > v.RH || w * k < 36 || h * k < 36) bad.push(`${mode} ${l} toque ${i}: ${(w * k).toFixed(1)}px`) }
         s.items.forEach((u, j) => { if (j <= i) return; const c = s.cov[i].includes(j) || s.cov[j].includes(i);
-          if (c !== ov(g.box, v.items[j].box)) bad.push(`${mode} ${l} ${i}/${j} ${c ? 'tapado sin solape' : 'solape sin tapar'}`) }) }) } }
+          if (c !== ov(g.box, v.items[j].box)) bad.push(`${mode} ${l} ${i}/${j} ${c ? 'tapado sin solape' : 'solape sin tapar'}`) }) });
+      // relleno: muchas cosas que no se cogen, sin tocar nunca la celda ni el dibujo de un objeto
+      const hits = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+      if (v.clutter.length < Math.max(40, 3 * s.items.length)) bad.push(`${mode} ${l} poco relleno: ${v.clutter.length} para ${s.items.length}`);
+      v.clutter.forEach((c, q) => { if (v.items.some(g => g && (hits(c, g.hit) || hits(c, g.box)))) bad.push(`${mode} ${l} relleno ${q} toca un objeto`) });
+      if (mode === 'facil' && [1, 151, 300].includes(l)) console.log(`relleno nivel ${l}: ${v.clutter.length} cosas, ${s.items.length} objetos, habitación ${v.RW}×${v.RH}`) } }
   chk(n > 300 && !bad.length, `geometría de la habitación (${n} objetos): ${bad.slice(0, 5).join(' · ')}`);
   H.store['ordena.p.Ana.mode'] = '"facil"'; El.prototype.getBoundingClientRect = gbr }
 // tocar algo tapado no hace nada
@@ -39,6 +44,12 @@ const taken = () => st().items.filter(t => t.gone).length;
   chk(v.k === v.kf && v.RW === 18, 'nivel del principio: la habitación entera a la vista');
   ev('pointerdown', 1, cx, cy); ev('pointermove', 1, cx + 40, cy); ev('pointerup', 1, cx + 40, cy); chk(!st().items[i].gone, 'arrastrar no coge');
   ev('pointerdown', 1, cx, cy); ev('pointerup', 1, cx + 4, cy + 3); chk(st().items[i].gone, 'tocar quieto sí coge') }
+// tocar el relleno no coge nada ni cuesta nada
+{ H.play(4); const v = st().view, c = v.clutter.find(b => { const [x, y] = [v.tx + (b[0] + b[2] / 2) * v.k, v.ty + (b[1] + b[3] / 2) * v.k];
+    return x > 0 && x < v.vw - 2.5 && y > v.vp[1] + 2.5 && y < v.vp[1] + v.vp[3] });
+  chk(!!c, 'hay relleno a la vista');
+  if (c) { const [cx, cy] = px(v, c[0] + c[2] / 2, c[1] + c[3] / 2); ev('pointerdown', 1, cx, cy); ev('pointerup', 1, cx, cy);
+    chk(!taken() && !st().tray.length && !H.ended(), 'tocar el relleno no coge nada') } }
 // habitación grande: empieza a tamaño de tocar; mover, pellizcar, límites, tocar con zoom y el botón ⤢
 { H.play(271); let v = st().view; const k0 = v.k;
   chk(v.RW >= 30 && v.RH > 21 && v.k >= 1 && 2 * v.k * 330 / v.vw >= 36 && v.RW * v.k > v.vw, `habitación grande a tamaño de tocar: ${v.RW}×${v.RH}, k ${v.k.toFixed(2)}`);

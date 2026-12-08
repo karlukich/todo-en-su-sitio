@@ -36,6 +36,8 @@
 .scn .lit { opacity: var(--lit) } .scn .glow { fill: url(#o-glow) }
 
 /* objetos: el dibujo con sombra; la celda entera responde al dedo */
+/* relleno: solo se ve, el dedo pasa a través */
+.clut { pointer-events: none }
 .it { cursor: pointer }
 .it > :not(.hit) { pointer-events: none }
 .hit { fill: transparent; pointer-events: all }
