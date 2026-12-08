@@ -38,6 +38,8 @@
 /* objetos: el dibujo con sombra; la celda entera responde al dedo */
 /* relleno: solo se ve, el dedo pasa a través */
 .clut { pointer-events: none }
+/* lo que está encima de un objeto deja ver un poco su contorno: sigue pareciendo que se puede coger, sin destacar */
+.clut.top { opacity: .9 }
 .it { cursor: pointer }
 .it > :not(.hit) { pointer-events: none }
 .hit { fill: transparent; pointer-events: all }

@@ -19,7 +19,7 @@ chk(Object.values(JSON.parse(H.store['ordena.p.Ana.stars'])).every(s => s === 3)
 { const El = H.$('board').constructor, gbr = El.prototype.getBoundingClientRect, PX = 330;
   El.prototype.getBoundingClientRect = () => ({ width: PX, height: 470, left: 0, top: 0 });
   const ov = (a, b) => Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]) > .05 && Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]) > .05;
-  let n = 0, bad = [];
+  let n = 0, bad = [], half = 0, loose = 0;
   for (const mode of ['facil', 'medio', 'dificil']) { H.store['ordena.p.Ana.mode'] = JSON.stringify(mode);
     for (const l of [1, 15, 31, 61, 91, 121, 151, 181, 211, 241, 271, ...Array.from({ length: 10 }, (_, w) => w * 30 + 30), 301, 350, 999]) {
       H.play(l); const s = st(), v = s.view, k = v.k * PX / v.vw;
@@ -30,8 +30,18 @@ chk(Object.values(JSON.parse(H.store['ordena.p.Ana.stars'])).every(s => s === 3)
       // relleno: muchas cosas que no se cogen, sin tocar nunca la celda ni el dibujo de un objeto
       const hits = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
       if (v.clutter.length < Math.max(30, 2 * s.items.length)) bad.push(`${mode} ${l} poco relleno: ${v.clutter.length} para ${s.items.length}`);
-      v.clutter.forEach((c, q) => { if (v.items.some(g => g && (hits(c, g.hit) || hits(c, g.box)))) bad.push(`${mode} ${l} relleno ${q} toca un objeto`) });
+      // lo de encima de un objeto (over) solo lo pisa a él: como mucho la mitad del dibujo entre dos cosas y nunca el centro
+      const area = (a, b) => Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1])), on = {};
+      v.clutter.forEach((c, q) => { const o = v.over[q];
+        if (v.items.some((g, j) => g && j !== o && (hits(c, g.box) || o < 0 && hits(c, g.hit)))) bad.push(`${mode} ${l} relleno ${q} toca un objeto`);
+        if (o >= 0) { const b = v.items[o].box, s2 = b[2], cx = b[0] + s2 / 2, cy = b[1] + s2 / 2;
+          if (Math.hypot(Math.max(c[0] - cx, 0, cx - c[0] - c[2]), Math.max(c[1] - cy, 0, cy - c[1] - c[3])) < .3 * s2) bad.push(`${mode} ${l} relleno ${q} tapa el centro de ${o}`);
+          (on[o] = on[o] || []).push(c) } });
+      Object.entries(on).forEach(([o, cs]) => { const b = v.items[o].box; if (cs.length > 2 || cs.reduce((a, c) => a + area(c, b), 0) > .5 * b[2] * b[2] + 1e-9) bad.push(`${mode} ${l} objeto ${o} demasiado tapado por el relleno`) });
+      half += Object.keys(on).length; loose += s.items.filter((t, i) => t.pile < 0 && can(i)).length;
       if (mode === 'facil' && [1, 151, 300].includes(l)) console.log(`relleno nivel ${l}: ${v.clutter.length} cosas, ${s.items.length} objetos, habitación ${v.RW}×${v.RH}`) } }
+  console.log(`medio escondidos: ${half} de ${loose} objetos libres (${Math.round(100 * half / loose)} %)`);
+  chk(half > loose * .3, 'hay objetos medio escondidos');
   chk(n > 300 && !bad.length, `geometría de la habitación (${n} objetos): ${bad.slice(0, 5).join(' · ')}`);
   H.store['ordena.p.Ana.mode'] = '"facil"'; El.prototype.getBoundingClientRect = gbr }
 // tocar algo tapado no hace nada
@@ -45,11 +55,17 @@ const taken = () => st().items.filter(t => t.gone).length;
   ev('pointerdown', 1, cx, cy); ev('pointermove', 1, cx + 40, cy); ev('pointerup', 1, cx + 40, cy); chk(!st().items[i].gone, 'arrastrar no coge');
   ev('pointerdown', 1, cx, cy); ev('pointerup', 1, cx + 4, cy + 3); chk(st().items[i].gone, 'tocar quieto sí coge') }
 // tocar el relleno no coge nada ni cuesta nada
-{ H.play(4); const v = st().view, c = v.clutter.find(b => { const [x, y] = [v.tx + (b[0] + b[2] / 2) * v.k, v.ty + (b[1] + b[3] / 2) * v.k];
-    return x > 0 && x < v.vw - 2.5 && y > v.vp[1] + 2.5 && y < v.vp[1] + v.vp[3] });
+// (un punto de relleno que no cae en la celda ni el dibujo de ningún objeto)
+{ H.play(4); const v = st().view, inR = (b, x, y) => x >= b[0] && x <= b[0] + b[2] && y >= b[1] && y <= b[1] + b[3], c = v.clutter.find(b => { const [ux, uy] = [b[0] + b[2] / 2, b[1] + b[3] / 2], [x, y] = [v.tx + ux * v.k, v.ty + uy * v.k];
+    return x > 0 && x < v.vw - 2.5 && y > v.vp[1] + 2.5 && y < v.vp[1] + v.vp[3] && !v.items.some(g => g && (inR(g.hit, ux, uy) || inR(g.box, ux, uy))) });
   chk(!!c, 'hay relleno a la vista');
   if (c) { const [cx, cy] = px(v, c[0] + c[2] / 2, c[1] + c[3] / 2); ev('pointerdown', 1, cx, cy); ev('pointerup', 1, cx, cy);
     chk(!taken() && !st().tray.length && !H.ended(), 'tocar el relleno no coge nada') } }
+// un objeto medio escondido bajo el relleno se coge tocando su centro, y no se ve oscuro
+{ let i = -1; for (let l = 1; l < 20 && i < 0; l++) { H.play(l); const v = st().view; i = v.over.find(o => o >= 0 && can(o)) ?? -1 }
+  chk(i >= 0, 'hay un objeto medio escondido');
+  if (i >= 0) { const v = st().view, t = st().items[i]; chk(!H.eval(`covered(GAME.dbg(), ${i})`), 'el relleno no lo tapa para el juego');
+    const [cx, cy] = px(v, t.x + 1, t.y + 1); ev('pointerdown', 1, cx, cy); ev('pointerup', 1, cx, cy); chk(t.gone || st().items[i].gone, 'tocar el centro coge el objeto medio escondido') } }
 // habitación grande: empieza a tamaño de tocar; mover, pellizcar, límites, tocar con zoom y el botón ⤢
 { H.play(271); let v = st().view; const k0 = v.k;
   chk(v.RW >= 30 && v.RH > 21 && v.k >= 1 && 2 * v.k * 330 / v.vw >= 36 && v.RW * v.k > v.vw, `habitación grande a tamaño de tocar: ${v.RW}×${v.RH}, k ${v.k.toFixed(2)}`);

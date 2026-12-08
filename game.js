@@ -83,7 +83,7 @@ function draw(hide = -1) {
 // lo que ve uitest.js: zona de toque y dibujo de cada objeto que queda, en unidades del viewBox
 const view = () => ({ vw: L.vw, vh: L.vh, vp: [0, L.VY, L.vw, L.VH], k: C.k, tx: C.tx, ty: C.ty, kf: L.kf, kmin: L.kmin, kmax: L.kmax, RW: st.room.RW, RH: st.room.RH, items: st.items.map((t, i) => {
   if (t.gone) return null; const [x, y] = posOf(i), s = sizeOf(i);
-  return { hit: [...cellOf(i), 2, 2], box: [x + 1 - s / 2, y + 1 - s / 2, s, s] } }), clutter: clut.map(c => c.box) });
+  return { hit: [...cellOf(i), 2, 2], box: [x + 1 - s / 2, y + 1 - s / 2, s, s] } }), clutter: clut.map(c => c.box), over: clut.map(c => c.top ? c.over : -1) });
 
 // ---------- la habitación: se dibuja una vez por nivel, detrás de todo ----------
 const n2 = v => Math.round(v * 100) / 100;
@@ -282,23 +282,46 @@ function clutter(seed) {
   const grid = (x0, y0, x1, y1) => { const a = []; for (let x = x0; x <= x1 + 1e-9; x += .25) for (let y = y0; y <= y1 + 1e-9; y += .25) a.push([x + (r() - .5) * .4, y + (r() - .5) * .4]); return a.filter(([x, y]) => free(x, y, .3)).sort(() => r() - .5) };
   const main = [...roomSpots(st.room).flatMap(s => grid(s.x + 1, s.y + 1, s.x + s.w - 1, s.y + s.h - 1)).sort(() => r() - .5), ...grid(1, 8, RW - 1, RH - 1)], wall = grid(1, 1, RW - 1, 7.75);
   // una cosa de clase k y m veces el tamaño de un objeto en (x, y): giro (a veces tumbada) y la caja que ocupa ya girada
-  const make = (x, y, k, m) => {
+  const make = (x, y, k, m, ok = free) => {
     const sc = T * m / 24, rot = CLUT_LONG.has(k) && r() < .35 ? (r() < .5 ? -90 : 90) + Math.round((r() - .5) * 30) : Math.round((r() - .5) * 80);
     const a = Math.abs(rot) * Math.PI / 180, b = 24 * sc * (Math.abs(Math.cos(a)) + Math.sin(a)) * .92; // las esquinas del cuadro casi nunca tienen dibujo
-    return free(x, y, b / 2) ? { x, y, sc, rot, b, box: [x - b / 2, y - b / 2, b, b], k, c: pick(pal) } : null };
-  const add = c => { out.push(c); const g = key(c.x, c.y); got.has(g) ? got.get(g).push(c) : got.set(g, [c]) };
+    return ok(x, y, b / 2) ? { x, y, sc, rot, b, box: [x - b / 2, y - b / 2, b, b], k, c: pick(pal) } : null };
+  let seq = 0; const add = (c, base = c) => { c.o = (base.y + base.b / 2) * 1e4 + seq++; out.push(c); const g = key(c.x, c.y); got.has(g) ? got.get(g).push(c) : got.set(g, [c]) };
   // se solapan un poco entre ellas (ov: cuánto de su tamaño pueden pisarse)
   const crowd = (c, ov) => [-Q, 0, Q].some(dx => [-Q, 0, Q].some(dy => (got.get(key(c.x + dx, c.y + dy)) || []).some(o => Math.max(Math.abs(o.x - c.x), Math.abs(o.y - c.y)) < (1 - ov) * (o.b + c.b) / 2)));
   const big = cls(1.25, 9), med = cls(.6, 1.25), tiny = cls(0, .6);
   for (const [ks, lo, hi, quota, ovs, cands] of [[big, 1.3, 1.7, .2 * want, [.15, .3], [main, wall]], [med, .8, 1.3, .8 * want, [.15, .3, .4], [main, wall]], [tiny, .45, .65, want, [.3], [main, wall]], [tiny, .45, .65, least, [.5], [main, wall]]])
     for (const ov of ovs) for (const cand of cands) for (const [x, y] of cand) {
       if (out.length >= quota) break;
-      const c = make(x, y, pick(ks), lo + r() * (hi - lo)); if (c && !crowd(c, ov)) add(c) }
+      const c = make(x, y, pick(ks), lo + r() * (hi - lo)); if (!c || crowd(c, ov)) continue;
+      add(c);
+      // a veces un montón: 2–5 cosas más, cada una pisando del 40 al 70 % a una del montón y dibujada encima
+      if (ks !== tiny && r() < .35) { const heap = [c];
+        for (let t = 0, more = 2 + Math.floor(r() * 4); t < 12 && more && out.length < quota; t++) {
+          const h = pick(heap), m = .6 + r() * .6, nb = T * m * 1.1, d = (1 - .4 - r() * .3) * (h.b + nb) / 2, a = r() * 6.28;
+          const o = make(h.x + Math.cos(a) * d, h.y + Math.sin(a) * d * .7, pick(r() < .7 ? med : tiny), m); if (o) { add(o, c); heap.push(o); more-- } } } }
   // lo que queda junto a un mueble (no encima) se dibuja detrás de él y asoma por el borde
   const spots = roomSpots(st.room), on = c => spots.some(s => c.x > s.x && c.x < s.x + s.w && c.y > s.y && c.y < s.y + s.h);
   const furn = st.room.pieces.filter(p => p.at !== 'back' && p.k !== 'rug').map(p => { const w = p.at === 'mid' ? 12 : 3; return [st.room.mirror ? RW - p.x - w : p.x, p.y, w, 9] });
   out.forEach(c => c.behind = !on(c) && furn.some(f => c.box[0] < f[0] + f[2] && f[0] < c.box[0] + c.b && c.box[1] < f[1] + f[3] && f[1] < c.box[1] + c.b) && r() < .5);
-  return out.sort((a, b) => a.y + a.b / 2 - b.y - b.b / 2 || a.x - b.x);
+  // medio escondidos: casi la mitad de los objetos libres quedan con una o dos cosas encima (dibujadas sobre ellos). Tapan
+  // como mucho la mitad del dibujo y nunca el centro (radio 0,3 del tamaño); no tocan el dibujo de ningún otro objeto. Solo se ve: el dedo
+  // las atraviesa, el objeto se sigue cogiendo y no se oscurece
+  const ovA = (a, b) => Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]));
+  const lone = st.items.map((_, i) => i).filter(i => st.items[i].pile < 0 && canTap(st, i)).sort(() => r() - .5);
+  const aim = Math.ceil(lone.length * (.42 + r() * .08)); let hid = 0;
+  lone.forEach(i => { if (hid >= aim) return;
+    const g = V[i].box, s = g[2], cx = g[0] + s / 2, cy = g[1] + s / 2; let cov = 0, k = 0;
+    for (let t = 0; t < 150 && k < 2 && cov < .3 * s * s; t++) {
+      const m = .75 + r() * .45, a = r() * 6.28, d = (s + T * m * 1.1) / 2 - s * (.15 + r() * .3);
+      const c = make(cx + Math.cos(a) * d, cy + Math.sin(a) * d, pick(r() < .7 ? med : tiny), m, (x, y, h) => x >= h && y >= h && x <= RW - h && y <= RH - h);
+      if (!c) continue;
+      const A = ovA(c.box, g), ex = Math.max(c.box[0] - cx, 0, cx - c.box[0] - c.b), ey = Math.max(c.box[1] - cy, 0, cy - c.box[1] - c.b);
+      if (A < .08 * s * s || cov + A > .5 * s * s || Math.hypot(ex, ey) < .3 * s + .02) continue;
+      if (V.some((o, j) => j !== i && ovA(c.box, o.box) > 0)) continue; // la celda de otro sí (el dedo pasa), su dibujo no
+      c.top = true; c.over = i; c.o = 0; cov += A; k++; out.push(c) }
+    hid += k > 0 });
+  return out.sort((a, b) => a.o - b.o || a.x - b.x);
 }
 const clutSVG = cl => cl.map(c => `<ellipse class="shd ns" cx="${n2(c.x)}" cy="${n2(c.y + .4 * c.b)}" rx="${n2(.4 * c.b)}" ry="${n2(.1 * c.b + .05)}"/>` +
   `<use href="#o-c${c.k}" width="24" height="24" transform="translate(${n2(c.x)} ${n2(c.y)}) rotate(${c.rot}) scale(${+c.sc.toFixed(4)}) translate(-12 -12)" style="--c:${c.c}"/>`).join('');
@@ -421,12 +444,12 @@ return {
     const rv = rng((+ctx.seed || 1) * 13 + ctx.level + 1); look.forEach((v, i) => { const f = .7 + .3 * rv(); if (st.items[i].pile < 0) v.sc *= f });
     ctx.el.innerHTML = '<svg id="room" role="img" aria-label="Habitación con objetos por ordenar"></svg>'; svgEl = ctx.el.firstChild;
     const mk = c => { const g = document.createElementNS(NS, 'g'); g.setAttribute('class', c); return g };
-    camEl = mk('cam'); itsEl = mk('its'); hudEl = mk('hud'); const scn = mk('scn'), cl = mk('clut');
-    camEl.append(scn, cl, itsEl); svgEl.append(camEl, hudEl);
+    camEl = mk('cam'); itsEl = mk('its'); hudEl = mk('hud'); const scn = mk('scn'), cl = mk('clut'), ct = mk('clut top');
+    camEl.append(scn, cl, itsEl, ct); svgEl.append(camEl, hudEl);
     place(); clut = []; clut = clutter((+ctx.seed || 1) * 29 + ctx.level * 7 + 3);
-    scn.innerHTML = DEFS + scene(st.room, Math.floor(r() * 1e9), clutSVG(clut.filter(c => c.behind))); clampCam();
+    scn.innerHTML = DEFS + scene(st.room, Math.floor(r() * 1e9), clutSVG(clut.filter(c => c.behind && !c.top))); clampCam();
     // el relleno va encima de la escena (salvo lo que asoma tras un mueble), con brillo normal: no parece tapado
-    cl.innerHTML = CLUT_DEFS + clutSVG(clut.filter(c => !c.behind));
+    cl.innerHTML = CLUT_DEFS + clutSVG(clut.filter(c => !c.behind && !c.top)); ct.innerHTML = clutSVG(clut.filter(c => c.top));
     ptrs = new Map(); gest = null; lastTap = null;
     gestures(svgEl);
     colors = S.skin().colors; draw(); hud();
