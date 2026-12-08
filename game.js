@@ -269,7 +269,7 @@ function clutter(seed) {
   for (const [cand, gap] of [[main, 1.35], [main, 1.1], [main, .9], [main, .7], [main, .5], [wall, .9], [wall, .5]]) for (const [x, y] of cand) {
     if (out.length >= want) break;
     if ([-Q, 0, Q].some(dx => [-Q, 0, Q].some(dy => (got.get(key(x + dx, y + dy)) || []).some(c => Math.abs(c.x - x) < gap && Math.abs(c.y - y) < gap)))) continue;
-    const sc = .0667 + r() * .005, rot = Math.round((r() - .5) * 16), a = Math.abs(rot) * Math.PI / 180, b = 24 * sc * (Math.cos(a) + Math.sin(a));
+    const sc = .074 + r() * .005, rot = Math.round((r() - .5) * 16), a = Math.abs(rot) * Math.PI / 180, b = 24 * sc * (Math.cos(a) + Math.sin(a));
     if (!free(x, y, b / 2)) continue;
     const c = { x, y, sc, rot, box: [x - b / 2, y - b / 2, b, b], k: Math.floor(r() * CLUT_SVG.length), c: CLUT_C[Math.floor(r() * CLUT_C.length)] };
     out.push(c); const g = key(x, y); got.has(g) ? got.get(g).push(c) : got.set(g, [c]);
@@ -391,7 +391,7 @@ return {
     undos = ctx.daily ? 3 : st.spec.undos;
     // el aspecto de cada objeto (giro, tamaño, empujoncito) sale de su propia semilla: no toca la del nivel
     const r = rng((+ctx.seed || 1) * 13 + ctx.level);
-    look = st.items.map(() => ({ rot: Math.round((r() - .5) * 32), sc: .0667 + r() * .005, jx: (r() - .5) * 2 * JIT, jy: (r() - .5) * 2 * JIT }));
+    look = st.items.map(() => ({ rot: Math.round((r() - .5) * 32), sc: .076 + r() * .005, jx: (r() - .5) * 2 * JIT, jy: (r() - .5) * 2 * JIT }));
     ctx.el.innerHTML = '<svg id="room" role="img" aria-label="Habitación con objetos por ordenar"></svg>'; svgEl = ctx.el.firstChild;
     const mk = c => { const g = document.createElementNS(NS, 'g'); g.setAttribute('class', c); return g };
     camEl = mk('cam'); itsEl = mk('its'); hudEl = mk('hud'); const scn = mk('scn'), cl = mk('clut');
