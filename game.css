@@ -5,8 +5,8 @@
   --floor: color-mix(in srgb, var(--t2) 22%, #D9B184); --floor2: color-mix(in srgb, #5A3A20 14%, var(--floor));
   --fab: color-mix(in srgb, var(--t2) 78%, #fff); --fab2: color-mix(in srgb, var(--t2) 28%, #FFF6EA);
   --ol: #5A3925; --sky: #BFE4F6; --nite: 0; --lit: 0 }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) #room { --ol: #1A1020; --sky: #22305C; --nite: .45; --lit: 1 } }
-:root[data-theme="dark"] #room { --ol: #1A1020; --sky: #22305C; --nite: .45; --lit: 1 }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) #room { --ol: #1A1020; --sky: #22305C; --nite: .15; --lit: 1 } }
+:root[data-theme="dark"] #room { --ol: #1A1020; --sky: #22305C; --nite: .15; --lit: 1 }
 
 /* escena: trazo de lápiz marrón, colores planos; no recibe toques */
 .scn { pointer-events: none }
