@@ -47,7 +47,7 @@ const taken = () => st().items.filter(t => t.gone).length;
   ev('pointerdown', 1, cx, cy); ev('pointermove', 1, cx + 40, cy); ev('pointerup', 1, cx + 40, cy); chk(!st().items[i].gone, 'arrastrar no coge');
   ev('pointerdown', 1, cx, cy); ev('pointerup', 1, cx + 4, cy + 3); chk(st().items[i].gone, 'tocar quieto sí coge') }
 // tocar las cajas o la bandeja no coge nada
-{ H.play(4); ev('pointerdown', 1, 60, 40); ev('pointerup', 1, 60, 40); ev('pointerdown', 1, 180, 150); ev('pointerup', 1, 180, 150); chk(!taken() && !H.ended(), 'tocar el panel de arriba no coge nada') }
+{ H.play(4); ev('pointerdown', 1, 60, 40); ev('pointerup', 1, 60, 40); ev('pointerdown', 1, 180, 100); ev('pointerup', 1, 180, 100); chk(!taken() && !H.ended(), 'tocar el panel de arriba no coge nada') }
 // montón grande: empieza a tamaño de dedo; mover, pellizcar, límites, tocar con zoom y el botón ⤢
 { H.play(271); let v = st().view; const k0 = v.k;
   chk(v.RW * v.k > v.w, `montón más ancho que la pantalla: ${v.RW}×${v.H.toFixed(1)}, k ${v.k.toFixed(1)}`);

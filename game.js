@@ -8,7 +8,7 @@ const NS = 'http://www.w3.org/2000/svg';
 // que se acerca, se aleja y se mueve con la cámara C (k = píxeles por unidad; tx, ty = dónde cae en pantalla la fila Y0 del motor,
 // un poco por encima del montón: lo de más arriba es pared y queda detrás de las cajas). La escena se pinta también fuera del
 // SVG (overflow visible), así que llena la pantalla de borde a borde. Un objeto mide st.D unidades: al empezar, unos 58 px (el dibujo, que llena 1,4 veces ese hueco, algo más).
-const GAP = 8, BH = 86, TRH = 54, TAP_PX = 12, TOUCH = 58;
+const GAP = 8, BH = 58, TRH = 44, TAP_PX = 12, TOUCH = 58; // arriba, compacto: cajas de 58 (con su pestaña) y bandeja de 44
 let Y0 = 0, HV = 1;
 let st, svgEl, camEl, itsEl, hudEl, fxEl, look = [], colors = [], extras = 0, usedExtra = false, run = 0, L = null, over = false, told = {}, cap0 = 7, slide = null, hinted = false;
 let C = { k: 1, tx: 0, ty: 0 }, ptrs = new Map(), gest = null, lastTap = null;
@@ -17,7 +17,7 @@ function place() {
   const b = svgEl.getBoundingClientRect(), w = b.width || 360, h = b.height || 520, ns = st.slots.length;
   svgEl.setAttribute('viewBox', `0 0 ${Math.round(w)} ${Math.round(h)}`);
   const bw = Math.min(138, (w - GAP * (ns + 1)) / ns), ox = (w - ns * bw - (ns - 1) * GAP) / 2;
-  const TY = 6 + BH + 12, VY = TY + TRH + 8, VH = Math.max(120, h - VY), RW = st.room.RW, RH = HV = st.H - (Y0 = Math.max(0, st.top + .5 * st.D - 2));
+  const TY = 6 + BH + 4, VY = TY + TRH + 6, VH = Math.max(120, h - VY), RW = st.room.RW, RH = HV = st.H - (Y0 = Math.max(0, st.top + .5 * st.D - 2));
   const kf = Math.min(w / RW, VH / RH), kt = TOUCH / st.D; // kf: toda la estancia a la vista; kt: objetos a tamaño de dedo
   L = { w, h, bw, ox, TY, VY, VH, kf, kmin: Math.min(kf, kt * .7), kmax: Math.max(kt * 2.2, kf * 1.5) };
   // al empezar: a tamaño de dedo (o ajustada, si así ya se ve grande), mirando al montón, que está abajo
@@ -38,30 +38,56 @@ const FIT = () => [L.w - 26, L.VY + 24];
 // ---------- objetos ----------
 // cinta: puestos de RW/bw unidades bajo la estancia; los que no caben esperan fuera (se cuentan en el cartel)
 const posOf = i => { const t = st.items[i]; return t.belt < 0 ? [t.x, t.y] : [(beltRank(st, i) + .5) * st.room.RW / st.bw, st.room.RH + .75 * st.D] };
-const sizeOf = i => 1.4 * st.D * look[i].sc; // el dibujo no llena su cuadro: así se ve del tamaño de su sitio
+const sizeOf = i => 1.3 * st.D * look[i].sc;
 const shown = i => !st.items[i].gone && (st.items[i].belt < 0 || beltRank(st, i) < st.bw);
 const drawOrder = () => st.items.map((_, i) => i).filter(shown).sort((a, b) => { const A = st.items[a], B = st.items[b];
-  return (A.belt >= 0) - (B.belt >= 0) || A.z - B.z || A.y - B.y || A.x - B.x });
+  // por profundidad (lo de más abajo en pantalla, delante); cada capa cuenta como 0,8·D más adelante, así lo que tapa siempre va encima
+  return (A.belt >= 0) - (B.belt >= 0) || A.y + .8 * st.D * A.z - B.y - .8 * st.D * B.z || A.x - B.x });
 // tapado: el mismo dibujo, más oscuro (el color del objeto en JS; los fijos, por variables que heredan los <use>)
 const mix = (a, b, f) => '#' + [1, 3, 5].map(j => Math.round(parseInt(a.substr(j, 2), 16) * (1 - f) + parseInt(b.substr(j, 2), 16) * f).toString(16).padStart(2, '0')).join('');
 const colOf = t => colors[t % colors.length] || '#FF8FA3';
-const useOf = (k, s, rot, c) => objSVG(k, s, { rot, lie: 0 }, c);
-// un objeto en 3/4: delante el dibujo y detrás su grosor (la misma silueta, más oscura y con contorno), hacia arriba a la derecha
-// si está de pie (se ve su lado de arriba) o hacia abajo si está tumbado (aplastado, como visto desde arriba). El grosor va en
-// píxeles de pantalla, así que no gira con el dibujo.
-function objSVG(k, s, p, c) {
-  const f = `${p.lie ? 'scale(1 .62) ' : ''}rotate(${p.rot}) scale(${+(s / 24).toFixed(4)}) translate(-12 -12)`, d = s * (p.lie ? .08 : .075),
-    [ox, oy] = p.lie ? [0, d] : [d * .7, -d * .7], dk = mix(c, '#2E2233', .4);
-  const u = (id, x, y, sty) => `<use href="#o-${id}${k}" width="24" height="24" transform="${x || y ? `translate(${n2(x)} ${n2(y)}) ` : ''}${f}" style="${sty}"/>`;
-  // tapado: solo la cara y un grosor sin contorno (menos copias que pintar, y se distingue aún más de lo que se puede coger)
-  if (p.cov) return u('x', ox / 2, oy / 2, `--cx:${dk};--xw:3`) + u('c', 0, 0, `--c:${c}`);
-  return u('x', ox, oy, '--cx:#3A2735;--xw:2.7') + u('x', ox, oy, `--cx:${dk}`) + u('x', ox / 2, oy / 2, `--cx:${dk}`) + u('c', 0, 0, `--c:${c}`);
+// en las cajas, la bandeja y al volar: el dibujo de frente
+const useOf = (k, s, rot, c) => `<use href="#o-c${k}" width="24" height="24" transform="rotate(${rot}) scale(${+(s / 24).toFixed(4)}) translate(-12 -12)" style="--c:${c}"/>`;
+// Forma de cada objeto del catálogo, en 2.5D isométrica: f plano tumbado en el suelo, k plano grueso (libro, móvil), b caja,
+// t caja alta, c cilindro bajo, C cilindro alto, s esfera. El dibujo del catálogo va pintado sobre su cara, con la misma proyección.
+const SHAPE = 'kcffbffcfCfkCcffsbkcsffsCbfcfkkffbsbfffccCCfffbcCcffffffffffffsbffffskfcffbbffffffbffcfffssffsfsffcbffcffkbffffkbkffcfffcffkCsffbfbCcffffsffkfCkkbff';
+const iso3 = (u, v, z) => [(u - v) * .866, (u + v) * .5 - z]; // ejes del suelo a ±30°, z hacia arriba
+const P3 = ps => 'M' + ps.map(p => `${n2(p[0])} ${n2(p[1])}`).join('L') + 'Z';
+const M3 = (a, b, c, d, e, f) => `matrix(${[a, b, c, d, e, f].map(v => +v.toFixed(4)).join(' ')})`;
+// Un objeto con la base en (0, 0): luz de arriba a la izquierda (tapa la más clara, lado izquierdo medio, derecho oscuro),
+// contorno fino y el dibujo como etiqueta en la cara de delante; p.rot (0–3) gira el objeto en pasos de 90° sobre el suelo.
+function obj3(k, s, p, c) {
+  const sh = SHAPE[k] || 'f', lt = mix(c, '#FFFFFF', .3), md = mix(c, '#2E2233', .12), dk = mix(c, '#2E2233', .35), sw = n2(s * .018);
+  const dec = tf => `<use href="#o-c${k}" width="24" height="24" transform="${tf} translate(-12 -12)" style="--c:${c}"/>`;
+  const face = (f, d) => `<path fill="${f}" stroke="#3A2735" stroke-width="${sw}" stroke-linejoin="round" d="${d}"/>`;
+  if (sh === 'f' || sh === 'k') { // tumbado: el dibujo en el plano del suelo y, debajo, su canto
+    const t = s * (sh === 'k' ? .12 : .045), q = s * 1.5 / 41.6, fl = y => `${M3(.866 * q, .5 * q, -.866 * q, .5 * q, 0, y)} rotate(${p.rot * 90}) translate(-12 -12)`;
+    const x = (y, sty) => `<use href="#o-x${k}" width="24" height="24" transform="${fl(y)}" style="${sty}"/>`;
+    return x(0, `--cx:#3A2735;--xw:2.4`) + x(0, `--cx:${dk}`) + x(-t / 2, `--cx:${dk}`) + `<g transform="${fl(-t)}"><use href="#o-c${k}" width="24" height="24" style="--c:${c}"/></g>`;
+  }
+  if (sh === 'b' || sh === 't') { // caja: tres caras; el dibujo en la de la izquierda o en la de la derecha, según el giro
+    const side = p.rot & 1, a = s * (side ? .5 : .66), b = s * (side ? .66 : .5), h = s * (sh === 't' ? .78 : .5), A = a / 2, B = b / 2;
+    const P = (u, v, z) => iso3(u, v, z), qd = 1.25 * Math.min(side ? b : a, h) / 24;
+    const lab = side ? dec(`${M3(.866 * qd, -.5 * qd, 0, qd, ...P(A, 0, h / 2))}`) : dec(`${M3(.866 * qd, .5 * qd, 0, qd, ...P(0, B, h / 2))}`);
+    return face(dk, P3([P(A, -B, 0), P(A, B, 0), P(A, B, h), P(A, -B, h)])) + face(md, P3([P(-A, B, 0), P(A, B, 0), P(A, B, h), P(-A, B, h)])) +
+      face(lt, P3([P(-A, -B, h), P(A, -B, h), P(A, B, h), P(-A, B, h)])) + lab;
+  }
+  if (sh === 'c' || sh === 'C') { // cilindro: cuerpo con sombreado de lado a lado, tapa elíptica y el dibujo delante
+    const rx = s * (sh === 'C' ? .26 : .34), ry = rx * .577, h = s * (sh === 'C' ? .82 : .5), qd = 1.3 * Math.min(2 * rx, h + ry) / 24;
+    const body = `M${n2(-rx)} ${n2(-h)}V0A${n2(rx)} ${n2(ry)} 0 0 0 ${n2(rx)} 0V${n2(-h)}Z`;
+    return face(md, body) + `<path class="ov" fill="url(#o-cyl)" d="${body}"/>` + dec(`translate(0 ${n2(-h / 2 + ry * .4)}) scale(${+qd.toFixed(4)})`) +
+      `<ellipse fill="${lt}" stroke="#3A2735" stroke-width="${sw}" cx="0" cy="${n2(-h)}" rx="${n2(rx)}" ry="${n2(ry)}"/>`;
+  }
+  const r = s * .4; // esfera: el dibujo, redondo, con luz arriba a la izquierda y sombra abajo a la derecha
+  return dec(`translate(0 ${n2(-r)}) scale(${+(2.1 * r / 24).toFixed(4)})`) + `<circle class="ov" fill="url(#o-sph)" cy="${n2(-r)}" r="${n2(r * .92)}"/>`;
 }
+// la base del objeto va algo más abajo de su sitio (así el dibujo queda centrado donde se toca); lo de capas altas, encima
+const BASE = { f: 0, k: .06, b: .25, t: .38, c: .25, C: .4, s: .4 };
 function itemSVG(i) {
-  const t = st.items[i], v = look[i], [x, y] = posOf(i), s = sizeOf(i), cov = t.belt < 0 && covered(st, i), c = colOf(t.t);
+  const t = st.items[i], v = look[i], [x, y] = posOf(i), s = sizeOf(i), cov = t.belt < 0 && covered(st, i), c = colOf(t.t), k = st.kinds[t.t], by = n2(BASE[SHAPE[k]] * s - (t.belt < 0 ? t.z * .16 * s : 0));
   const mv = slide && t.belt >= 0 && beltRank(st, i) >= slide.r ? ` class="mv slide" style="--sx:${n2(slide.d)}px"` : ' class="mv"';
-  return `<g class="it${cov ? ' cov' : ''}" data-i="${i}" transform="translate(${n2(x)} ${n2(y)})"><g${mv}>` +
-    `<ellipse class="shd" cx="${n2(-.05 * s)}" cy="${n2((v.lie ? .2 : .33) * s)}" rx="${n2(.44 * s)}" ry="${n2(.13 * s)}"/>` + objSVG(st.kinds[t.t], s, cov ? { ...v, cov } : v, cov ? mix(c, '#4A4458', .32) : c) + '</g></g>';
+  return `<g class="it${cov ? ' cov' : ''}" data-i="${i}" transform="translate(${n2(x)} ${n2(y)})"><g${mv}><g transform="translate(0 ${by})">` +
+    `<ellipse class="shd" cx="${n2(.06 * s)}" cy="${n2(.03 * s)}" rx="${n2(.46 * s)}" ry="${n2(.25 * s)}"/>` + obj3(k, s, v, cov ? mix(c, '#4A4458', .32) : c) + '</g></g></g>';
 }
 function beltSVG() {
   if (!st.spec.belt) return '';
@@ -85,28 +111,29 @@ function wrap(txt, wpx) {
   return { fs, ls: ls.slice(0, 2) };
 }
 const boxX = s => L.ox + s * (L.bw + GAP);
-const boxMid = s => [boxX(s) + L.bw / 2, 6 + 31];
+const boxMid = s => [boxX(s) + 19, 6 + 25];
 const LOCK = '<path class="lockb" d="M-9-2v-6a9 9 0 0 1 18 0v6"/><rect class="lockc" x="-13" y="-3" width="26" height="21" rx="5"/><circle class="lockh" cy="5" r="3"/><rect class="lockh" x="-1.4" y="6" width="2.8" height="6" rx="1"/>';
-// caja de cartón azul con tapa, etiqueta clara con el dibujo y el nombre grande, y debajo la pestaña con la cuenta (0/4);
-// la del candado, gris, con el candado y cuántas cajas faltan para abrirla
+// caja de cartón azul con tapa, baja: en la etiqueta el dibujo a la izquierda y el nombre a su lado; la cuenta (0/4) en una
+// pestaña pegada debajo. La del candado, gris: el candado y cuántas cajas faltan para abrirla.
 function boxSVG(b, s, cls = '') {
-  const x = boxX(s), w = L.bw, h = BH - 14;
-  if (!b) return `<g transform="translate(${n2(x)} 6)"><rect class="oempty" y="8" width="${n2(w)}" height="${h - 8}" rx="12"/></g>`;
+  const x = boxX(s), w = L.bw, h = 44, cx = (32 + w - 6) / 2;
+  if (!b) return `<g transform="translate(${n2(x)} 6)"><rect class="oempty" y="3" width="${n2(w)}" height="${h - 3}" rx="10"/></g>`;
+  const txt = (t, cls2, size) => { let { fs, ls } = wrap(t, w - 38); if (ls.length > 1) fs = Math.min(fs, 11); else fs = Math.min(fs, size);
+    return ls.map((l, j) => `<text class="${cls2}" x="${n2(cx)}" y="${ls.length > 1 ? 24 + j * 12 : 31}" text-anchor="middle" style="font-size:${fs}px">${l}</text>`).join('') };
   let in_ = '';
-  if (b.lock) in_ = `<g transform="translate(${n2(w / 2)} 40) scale(.9)">${LOCK}</g><rect class="ocnt" x="${n2(w / 2 - 44)}" y="${h - 4}" width="88" height="22" rx="7"/><text class="olock" x="${n2(w / 2)}" y="${h + 12}" text-anchor="middle">Falta${b.lock > 1 ? 'n' : ''} ${b.lock} caja${b.lock > 1 ? 's' : ''}</text>`;
-  else { let { fs, ls } = wrap(nameOf(b), w - 18); const two = b.k.length > 1, dbl = ls.length > 1, ic = two || dbl ? 19 : 24, iy = dbl ? 28 : 31, y0 = dbl ? 47 : 59; if (dbl) fs = Math.min(fs, 12);
-    in_ = b.k.map((t, j) => `<g transform="translate(${n2(w / 2 + (two ? (j ? 12 : -12) : 0))} ${iy})">${useOf(st.kinds[t], ic, 0, colOf(t))}</g>`).join('') +
-      ls.map((l, j) => `<text class="oname" x="${n2(w / 2)}" y="${y0 + j * (fs + 1)}" text-anchor="middle" style="font-size:${fs}px">${l}</text>`).join('') +
-      `<rect class="ocnt" x="${n2(w / 2 - 25)}" y="${h - 4}" width="50" height="22" rx="7"/><text class="ocntt" x="${n2(w / 2)}" y="${h + 13}" text-anchor="middle">${b.got}/${b.n}</text>` }
-  return `<g transform="translate(${n2(x)} 6)"><g class="order${b.lock ? ' locked' : ''}${cls}"><rect class="ob" y="6" width="${n2(w)}" height="${h - 6}" rx="10"/>` +
-    `<rect class="olab" x="7" y="18" width="${n2(w - 14)}" height="${h - 26}" rx="7"/><rect class="olid" x="-3" y="0" width="${n2(w + 6)}" height="13" rx="5"/>${in_}` +
-    (cls === ' shut' ? `<g class="flaps"><rect class="oclose" x="-3" y="0" width="${n2(w + 6)}" height="${h}" rx="10"/><rect class="otape" x="${n2(w / 2 - 9)}" y="0" width="18" height="${h}"/></g>` : '') + '</g></g>';
+  if (b.lock) in_ = `<g transform="translate(19 26) scale(.6)">${LOCK}</g>` + txt(`Falta${b.lock > 1 ? 'n' : ''} ${b.lock} caja${b.lock > 1 ? 's' : ''}`, 'olock', 12);
+  else { const two = b.k.length > 1;
+    in_ = b.k.map((t, j) => `<g transform="translate(${two ? (j ? 25 : 13) : 19} ${two ? (j ? 30 : 21) : 26})">${useOf(st.kinds[t], two ? 16 : 22, 0, colOf(t))}</g>`).join('') + txt(nameOf(b), 'oname', 15) +
+      `<rect class="ocnt" x="${n2(w / 2 - 22)}" y="37" width="44" height="18" rx="6"/><text class="ocntt" x="${n2(w / 2)}" y="51" text-anchor="middle">${b.got}/${b.n}</text>` }
+  return `<g transform="translate(${n2(x)} 6)"><g class="order${b.lock ? ' locked' : ''}${cls}"><rect class="ob" y="3" width="${n2(w)}" height="${h - 3}" rx="9"/>` +
+    `<rect class="olab" x="5" y="11" width="${n2(w - 10)}" height="${h - 17}" rx="6"/><rect class="olid" x="-2" y="0" width="${n2(w + 4)}" height="9" rx="4"/>${in_}` +
+    (cls === ' shut' ? `<g class="flaps"><rect class="oclose" x="-2" y="0" width="${n2(w + 4)}" height="${h}" rx="9"/><rect class="otape" x="${n2(w / 2 - 8)}" y="0" width="16" height="${h}"/></g>` : '') + '</g></g>';
 }
-const slotSize = () => Math.min(46, (L.w - 34 - (st.cap - 1) * 5) / st.cap);
+const slotSize = () => Math.min(34, (L.w - 34 - (st.cap - 1) * 5) / st.cap);
 const slotPos = k => { const ss = slotSize(), tw = st.cap * ss + (st.cap - 1) * 5; return [(L.w - tw) / 2 + k * (ss + 5) + ss / 2, L.TY + TRH / 2] };
 function traySVG(hide) {
   const ss = slotSize(), tw = st.cap * ss + (st.cap - 1) * 5 + 24, free = st.cap - st.tray.length;
-  return `<rect class="tray${free <= 1 ? ' low' : ''}" x="${n2((L.w - tw) / 2)}" y="${L.TY}" width="${n2(tw)}" height="${TRH}" rx="22"/><rect class="trayin" x="${n2((L.w - tw) / 2 + 6)}" y="${L.TY + 6}" width="${n2(tw - 12)}" height="${TRH - 12}" rx="16"/>` +
+  return `<rect class="tray${free <= 1 ? ' low' : ''}" x="${n2((L.w - tw) / 2)}" y="${L.TY}" width="${n2(tw)}" height="${TRH}" rx="18"/><rect class="trayin" x="${n2((L.w - tw) / 2 + 4)}" y="${L.TY + 4}" width="${n2(tw - 8)}" height="${TRH - 8}" rx="14"/>` +
     Array.from({ length: st.cap }, (_, k) => { const [x, y] = slotPos(k); return `<rect class="slot${k >= cap0 ? ' xtra' : ''}" x="${n2(x - ss / 2)}" y="${n2(y - ss / 2)}" width="${n2(ss)}" height="${n2(ss)}" rx="8"/>` }).join('') +
     st.tray.map((i, k) => { if (i === hide) return ''; const [x, y] = slotPos(k); return `<g transform="translate(${n2(x)} ${n2(y)})">${useOf(st.kinds[st.items[i].t], ss * .9, 0, colOf(st.items[i].t))}</g>` }).join('');
 }
@@ -252,7 +279,8 @@ function scene(room, seed) {
 
 // Cada dibujo del catálogo es un <symbol> que se pone con <use>: debajo una copia oscura desplazada (el canto), encima el
 // dibujo con su contorno y por último un brillo (degradado de claro arriba a sombra abajo) sobre las mismas formas.
-const ITEM_DEFS = '<style>.sym.gls.gls * { fill: url(#o-gl) }</style><defs><linearGradient id="o-gl" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".7"/><stop offset=".4" stop-color="#fff" stop-opacity="0"/>' +
+const ITEM_DEFS = '<style>.sym.gls.gls * { fill: url(#o-gl) }</style><defs><linearGradient id="o-cyl"><stop offset="0" stop-color="#fff" stop-opacity=".4"/><stop offset=".3" stop-color="#fff" stop-opacity="0"/><stop offset=".65" stop-color="#2E2233" stop-opacity=".08"/><stop offset="1" stop-color="#2E2233" stop-opacity=".42"/></linearGradient>' +
+  '<radialGradient id="o-sph" cx=".36" cy=".3" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".6"/><stop offset=".28" stop-color="#fff" stop-opacity="0"/><stop offset=".7" stop-color="#2E2233" stop-opacity=".06"/><stop offset="1" stop-color="#2E2233" stop-opacity=".5"/></radialGradient><linearGradient id="o-gl" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".7"/><stop offset=".4" stop-color="#fff" stop-opacity="0"/>' +
   '<stop offset=".62" stop-color="#2E2233" stop-opacity="0"/><stop offset="1" stop-color="#2E2233" stop-opacity=".32"/></linearGradient>' +
   ITEM_SVG.map((d, k) => `<symbol id="o-c${k}" viewBox="0 0 24 24" overflow="visible"><g class="sym">${d}</g><g class="sym gls">${d}</g></symbol><symbol id="o-x${k}" viewBox="0 0 24 24" overflow="visible"><g class="sym ex">${d}</g></symbol>`).join('') + '</defs>';
 
@@ -390,12 +418,15 @@ return {
     extras = ctx.daily ? 2 : st.spec.extra; usedExtra = false;
     // giro y tamaño de cada objeto: su propia semilla (no toca la del nivel); los grandes del catálogo, algo más grandes
     const r = rng((+ctx.seed || 1) * 13 + ctx.level);
-    look = st.items.map(t => { const sz = CATALOG[st.kinds[t.t]][3], lie = r() < .3 ? 1 : 0; return { lie, rot: Math.round((r() - .5) * (lie ? 150 : 24)), sc: Math.min(1.12, Math.max(.86, .92 + (sz - 1) * .3)) * (.96 + r() * .08) } });
+    look = st.items.map(t => { const sz = CATALOG[st.kinds[t.t]][3], rot = Math.floor(r() * 4); return { rot, sc: Math.min(1.12, Math.max(.86, .92 + (sz - 1) * .3)) * (.96 + r() * .08) } });
     ctx.el.innerHTML = '<svg id="room" role="img" aria-label="Montón de objetos por ordenar"></svg>'; svgEl = ctx.el.firstChild;
     const mk = c => { const g = document.createElementNS(NS, 'g'); g.setAttribute('class', c); return g };
     camEl = mk('cam'); itsEl = mk('its'); hudEl = mk('hud'); fxEl = mk('fx'); const scn = mk('scn');
     const defs = mk('defs'); defs.innerHTML = ITEM_DEFS; camEl.append(scn, itsEl); svgEl.append(defs, camEl, hudEl, fxEl);
     place(); scn.innerHTML = scene(st.room, Math.floor(r() * 1e9)); clampCam();
+    const tipEl = document.getElementById('tip');
+    if (tipEl && !tipEl.dataset.fade && typeof MutationObserver === 'function') { tipEl.dataset.fade = 1;
+      new MutationObserver(() => { tipEl.classList.remove('show'); void tipEl.offsetWidth; if (tipEl.textContent) tipEl.classList.add('show') }).observe(tipEl, { childList: true, characterData: true, subtree: true }) }
     ptrs = new Map(); gest = null; lastTap = null;
     gestures(svgEl);
     colors = S.skin().colors; draw(); hud();
@@ -406,7 +437,7 @@ return {
       svgEl.append(g) }
     return { seconds: st.seconds, tip: st.spec.belt && ctx.level % 30 > 3 ? 'Cinta: solo se cogen los que han llegado.' : '' };
   },
-  action: extra, dbg: () => (st.view = view(), st.svg = svgEl, st.extras = extras, st.art = objSVG, st),
+  action: extra, dbg: () => (st.view = view(), st.svg = svgEl, st.extras = extras, st.art = obj3, st),
   skin(k) { colors = k.colors; if (st && svgEl) draw() },
   leave() { run++; over = false },
 };

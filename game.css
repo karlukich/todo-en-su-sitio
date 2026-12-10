@@ -6,23 +6,30 @@ body { background: #E3E1DD }
 .board { background: none; box-shadow: none; padding: 0; border-radius: 0 }
 .board svg { width: 100%; height: 100%; display: block; touch-action: none; overflow: visible; cursor: grab }
 header, .status, .tip, .bar { position: relative; z-index: 2 }
-header { padding-left: 58px; min-height: 48px }
-header .pill { margin-right: auto; font-size: 14px; padding: 4px 12px; background: rgba(255, 255, 255, .88) }
+header { padding-left: 50px; min-height: 40px; gap: 8px }
+header .pill { margin-right: auto; font-size: 13px; padding: 3px 10px; background: rgba(255, 255, 255, .88) }
+.app .who { min-height: 40px; height: 40px; padding: 2px 8px }
 .app .who { order: 2 }
-#home { order: 3; flex: 0 0 48px; height: 48px; border-radius: 14px; font-size: 0; position: relative; cursor: pointer;
+#home { order: 3; flex: 0 0 40px; height: 40px; border-radius: 12px; font-size: 0; position: relative; cursor: pointer;
   background: #3D8BF2; -webkit-background-clip: border-box; background-clip: border-box; border: 3px solid #1B4FA0; box-shadow: 0 4px 0 #1B4FA0 }
-#home::before, #home::after { content: ''; position: absolute; top: 12px; width: 7px; height: 18px; border-radius: 3px; background: #fff }
-#home::before { left: 12px } #home::after { right: 12px }
-#bRestart { position: fixed; z-index: 3; top: max(8px, env(safe-area-inset-top)); left: 10px; width: 48px; min-height: 48px; height: 48px; padding: 0;
-  font-size: 0; color: #fff; background: #3D8BF2; border: 3px solid #1B4FA0; border-radius: 14px; box-shadow: 0 4px 0 #1B4FA0 }
-#bRestart svg { width: 26px; height: 26px; stroke-width: 3 }
+#home::before, #home::after { content: ''; position: absolute; top: 9px; width: 6px; height: 16px; border-radius: 3px; background: #fff }
+#home::before { left: 9px } #home::after { right: 9px }
+/* los botones se ven de 40 px, pero se tocan en 48 */
+#home, #bRestart { overflow: visible } #bRestart::after { content: ''; position: absolute; inset: -6px }
+#bRestart { position: fixed; z-index: 3; top: max(8px, env(safe-area-inset-top)); left: 10px; width: 40px; min-height: 40px; height: 40px; padding: 0;
+  font-size: 0; color: #fff; background: #3D8BF2; border: 3px solid #1B4FA0; border-radius: 12px; box-shadow: 0 3px 0 #1B4FA0 }
+#bRestart svg { width: 22px; height: 22px; stroke-width: 3 }
 .status .hearts, .status .progress, .status .count { display: none }
-/* en vertical: tres botones abajo y el reloj (si lo hay) flotando en la fila de arriba, fuera del flujo: el tablero no cambia de alto */
+/* en vertical: tres botones abajo, y el reloj (si lo hay) y el consejo flotando fuera del flujo: el tablero no cambia de alto */
 @media not all and (orientation: landscape) and (max-height: 540px) {
   .bar { grid-template-columns: repeat(3, minmax(0, 1fr)) }
-  .status { position: absolute; top: 9px; left: 160px }
+  .status { position: absolute; top: 5px; left: 150px }
+  /* el consejo flota encima de la barra de abajo, en una línea, y se va solo a los pocos segundos: no le quita sitio a la estancia */
+  .tip { position: absolute; left: 10px; right: 10px; bottom: 70px; opacity: 0; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .tip.show { animation: tipfade 6s forwards }
 }
-.tip { font-size: 13px; padding: 6px 12px; border: 2px solid #1B4FA0; box-shadow: 0 3px 0 #1B4FA0; background: rgba(255, 255, 255, .94) }
+@keyframes tipfade { 0%, 82% { opacity: 1 } 100% { opacity: 0 } }
+.tip { font-size: 13px; padding: 5px 12px; border: 2px solid #1B4FA0; box-shadow: 0 3px 0 #1B4FA0; background: rgba(255, 255, 255, .94) }
 
 /* escena: contorno oscuro fino; las juntas y baldosas, de su color; no recibe toques */
 .scn { pointer-events: none }
