@@ -1,6 +1,6 @@
 // Red primero (siempre la última versión con conexión) y copia en caché para jugar sin conexión.
 // Todos los juegos comparten dominio: cada uno usa su propia caché (ordena-vN) y no toca las de los demás.
-const CACHE = 'ordena-v10';
+const CACHE = 'ordena-v12';
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./', 'index.html', 'shell.css', 'game.css', 'shell.js', 'engine.js', 'worlds.js', 'game.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png']))) });
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {

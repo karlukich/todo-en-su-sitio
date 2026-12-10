@@ -1,91 +1,112 @@
-// Todo en su Sitio: la habitación dibujada, los objetos tirados por ella, cestas, bandeja y animaciones.
-// una habitación de día: este juego va siempre en claro, aunque el móvil esté en modo oscuro
+// La Casa Patas Arriba: el montón de objetos sobre la estancia dibujada, las cajas de pedido, la bandeja y las animaciones.
+// una casa de día: este juego va siempre en claro, aunque el móvil esté en modo oscuro
 document.documentElement.dataset.theme = 'light'; document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#FFF6EE');
 // Las reglas están en engine.js; el armazón (shell.js) pone el resto.
 const GAME = (() => {
 const NS = 'http://www.w3.org/2000/svg';
-// Unidades del dibujo = las del motor: la habitación mide RW×RH y cada objeto ocupa una celda de 2×2 (su zona de toque).
-// El dibujo mide 1,6–1,72 y se mueve como mucho ±0,06: lo que tapa a otro (a 1 o menos) siempre se solapa con él y lo que
-// no lo tapa (a 2 o más) nunca se toca. Arriba, una tira de cestas; abajo, la bandeja (fijas); entre medias, la ventana a la
-// habitación, que se acerca, se aleja y se mueve con la cámara C (escala k y desplazamiento tx, ty).
-// La pantalla mide 18 unidades de ancho como mínimo: con k=1 un objeto ocupa unos 36 px en un móvil de 360 px.
-const SLOT = 2.1, BW = 4.4, BH = 2.5, TH = 2.4, JIT = .06, BASE_W = 18, BASE_H = 21, TAP_PX = 12;
-let st, svgEl, camEl, itsEl, hudEl, colors = [], hist = [], undos = 0, usedUndo = false, busy = false, run = 0, L = null, look = [], flash = -1, hinted = false;
-let clut = [], C = { k: 1, tx: 0, ty: 0 }, ptrs = new Map(), gest = null, lastTap = null;
+// Un solo SVG medido en píxeles: arriba las cajas de pedido y la bandeja (fijas), debajo la ventana a la estancia, que se acerca,
+// se aleja y se mueve con la cámara C (k = píxeles por unidad de la habitación; tx, ty = desplazamiento en píxeles).
+// Un objeto mide st.D unidades: con la cámara de partida, unos 62 px, se vea o no la estancia entera.
+const GAP = 8, BH = 104, TRH = 62, TAP_PX = 12, TOUCH = 62;
+let st, svgEl, camEl, itsEl, hudEl, fxEl, look = [], colors = [], extras = 0, usedExtra = false, run = 0, L = null, over = false, told = {}, cap0 = 7, slide = null, hinted = false;
+let C = { k: 1, tx: 0, ty: 0 }, ptrs = new Map(), gest = null, lastTap = null;
 
 function place() {
-  const tw = st.cap * SLOT + .4, kw = st.slots.length * BW, H = BH + BASE_H + TH, { RW, RH } = st.room;
-  const box = svgEl.getBoundingClientRect(), A = box.height / box.width || 1.4, vw = Math.max(BASE_W, kw + .2, H / A), vh = vw * A, VH = vh - BH - TH;
-  svgEl.setAttribute('viewBox', `0 0 ${vw} ${vh}`);
-  const kf = Math.min(vw / RW, VH / RH); // «ajustar»: toda la habitación a la vista
-  L = { vw, vh, VY: BH, VH, kf, kmin: Math.min(kf, 1), kmax: Math.max(3 * kf, 2.5), kx: (vw - kw) / 2, tx: (vw - tw) / 2, ty: vh - TH, pn: [0, 0] };
-  st.items.forEach(t => { if (t.pile >= 0) L.pn[t.pile]++ });
-  // al empezar: ajustada si así los objetos se ven grandes; si no, a tamaño normal y centrada
-  C = { k: Math.max(kf, 1), tx: 0, ty: 0 }; C.tx = (vw - RW * C.k) / 2; C.ty = BH + (VH - RH * C.k) / 2; clampCam();
+  const b = svgEl.getBoundingClientRect(), w = b.width || 360, h = b.height || 520, ns = st.slots.length;
+  svgEl.setAttribute('viewBox', `0 0 ${Math.round(w)} ${Math.round(h)}`);
+  const bw = Math.min(138, (w - GAP * (ns + 1)) / ns), ox = (w - ns * bw - (ns - 1) * GAP) / 2;
+  const TY = 6 + BH + 18, VY = TY + TRH + 8, VH = Math.max(120, h - VY), RW = st.room.RW, RH = st.H;
+  const kf = Math.min(w / RW, VH / RH), kt = TOUCH / st.D; // kf: toda la estancia a la vista; kt: objetos a tamaño de dedo
+  L = { w, h, bw, ox, TY, VY, VH, kf, kmin: Math.min(kf, kt * .7), kmax: Math.max(kt * 2.2, kf * 1.5) };
+  // al empezar: a tamaño de dedo (o ajustada, si así ya se ve grande), mirando al montón, que está abajo
+  C = { k: Math.max(kf, kt), tx: 0, ty: 0 }; C.tx = (w - RW * C.k) / 2; C.ty = VY + VH - RH * C.k; clampCam();
 }
-// la habitación nunca se sale de su ventana: si es más pequeña, centrada; si es más grande, cubre toda la ventana
+// la estancia nunca se sale de su ventana: si es más pequeña, centrada; si es más grande, la cubre entera
 function clampCam() {
-  const { vw, VY, VH } = L, { RW, RH } = st.room, k = C.k = Math.min(L.kmax, Math.max(L.kmin, C.k)), w = RW * k, h = RH * k;
-  C.tx = w <= vw ? (vw - w) / 2 : Math.min(0, Math.max(vw - w, C.tx));
-  C.ty = h <= VH ? VY + (VH - h) / 2 : Math.min(VY, Math.max(VY + VH - h, C.ty));
+  const { w, VY, VH } = L, k = C.k = Math.min(L.kmax, Math.max(L.kmin, C.k)), rw = st.room.RW * k, rh = st.H * k;
+  C.tx = rw <= w ? (w - rw) / 2 : Math.min(0, Math.max(w - rw, C.tx));
+  C.ty = rh <= VH ? VY + (VH - rh) / 2 : Math.min(VY, Math.max(VY + VH - rh, C.ty));
   if (camEl) camEl.setAttribute('transform', `translate(${n2(C.tx)} ${n2(C.ty)}) scale(${+C.k.toFixed(4)})`);
 }
-// acercar o alejar dejando quieto el punto (ux, uy) de la pantalla
 function zoomAt(k, ux, uy) { const rx = (ux - C.tx) / C.k, ry = (uy - C.ty) / C.k; C.k = Math.min(L.kmax, Math.max(L.kmin, k)); C.tx = ux - rx * C.k; C.ty = uy - ry * C.k; clampCam() }
 const fitCam = () => { C.k = L.kf; clampCam() };
-const toUnits = (cx, cy) => { const b = svgEl.getBoundingClientRect(); return [(cx - b.left) * L.vw / b.width, (cy - b.top) * L.vh / b.height] };
-// lo que hay bajo el dedo: el objeto de más arriba cuya celda contiene el punto (el mismo orden en que se dibujan)
-function itemAt(ux, uy) {
-  if (uy < L.VY || uy > L.VY + L.VH) return -1;
-  const x = (ux - C.tx) / C.k, y = (uy - C.ty) / C.k;
-  return drawOrder().reverse().find(i => { const [cx, cy] = cellOf(i); return x >= cx && x < cx + 2 && y >= cy && y < cy + 2 }) ?? -1;
-}
-const FIT = () => [L.vw - 1.2, L.VY + 1.2];
-// estante: el de delante en su sitio y los de detrás asomando a su derecha
-const backOf = i => { const t = st.items[i]; return t.pile >= 0 ? L.pn[t.pile] - 1 - t.z : 0 };
-const cellOf = i => [st.items[i].x, st.items[i].y];
-const drawOrder = () => st.items.map((_, i) => i).filter(i => !st.items[i].gone).sort((a, b) => st.items[a].z - st.items[b].z || st.items[a].y - st.items[b].y || st.items[a].x - st.items[b].x);
-function posOf(i) { const [x, y] = cellOf(i), v = look[i], b = backOf(i); return b ? [x + .3 * b, y - .05 * b] : [x + v.jx, y + v.jy] }
-const sizeOf = i => 24 * look[i].sc * (backOf(i) ? .9 : 1);
-const slotPos = k => [L.tx + .2 + k * SLOT + .05, L.ty + .2];
-const basketPos = s => [L.kx + s * BW + (BW - 2) / 2, -.1];
-const symbol = (t, sc = .07, rot = 0) => `<g class="sym" transform="translate(1 1) rotate(${rot}) scale(${sc}) translate(-12 -12)" style="--c:${colors[t % colors.length]}">${ITEM_SVG[t]}</g>`;
-// sábana: tela que cae sobre el montón; caja: cartón cerrado con cinta
-const SHEET = '<path class="sheet" d="M-.15 1.9C0 .9 .2 .05 1 .05S2 .9 2.15 1.9Q1.8 1.7 1.5 1.92Q1.2 1.7 1 1.92Q.7 1.7 .45 1.92Q.15 1.7-.15 1.9z"/><path class="fold" d="M.7 .4Q.5 1.1 .45 1.8M1.3 .4Q1.5 1.1 1.55 1.8M1 .3V1.8"/>';
-const BOX = '<path class="box" d="M.2 .75h1.6v1.1H.2z"/><path class="lid" d="M.12 .55h1.76v.3H.12z"/><path class="flap" d="M.2 .55L.5 .25H1.5L1.8 .55"/><rect class="tape" x=".92" y=".45" width=".16" height="1.4"/>';
-function objSVG(i, x, y, board = true) {
-  const t = st.items[i], v = look[i], cov = board && covered(st, i), shut = board && boxShut(st, i), up = !board || faceUp(st, i);
-  const sc = board ? v.sc * (backOf(i) ? .9 : 1) : .07, rot = board ? v.rot : 0;
-  const [dx, dy] = board ? posOf(i).map((v, k) => n2(v - cellOf(i)[k])) : [0, 0];
-  return `<g class="${board ? 'it' : 'tt'}${cov ? ' cov' : ''}${board && i === flash ? ' back' : ''}" ${board ? `data-i="${i}"` : ''} transform="translate(${n2(x)} ${n2(y)})">` +
-    (board ? '<rect class="hit" width="2" height="2"/>' : '') + (board && i === flash ? '<circle class="halo" cx="1" cy="1" r="1.05"/>' : '') +
-    `<g transform="translate(${dx} ${dy})"><ellipse class="shd" cx="1" cy="${n2(1 + .72 * sc / .0785)}" rx="${n2(.74 * sc / .0785)}" ry=".2"/>` + (up ? symbol(t.t, sc, rot) : `<g transform="rotate(${rot / 2} 1 1)">${shut ? BOX : SHEET}</g>`) + '</g></g>';
-}
-// cesta: mimbre colgada de la barra, con una etiqueta que enseña lo que pide y cuántos lleva (cabe en BH)
-function basketSVG(s) {
-  const b = st.slots[s], x = L.kx + s * BW + .15, w = BW - .3;
-  if (!b) return `<rect class="bempty" x="${x}" y=".15" width="${w}" height="${BH - .25}" rx=".4"/>`;
-  const two = b.k.length > 1, icons = b.k.map((t, j) => `<g transform="translate(${x + w / 2 + (two ? (j ? .75 : -.75) : 0) - 1} -.18)">${symbol(t, two ? .055 : .062)}</g>`).join('');
-  return `<g class="basket${b.got ? ' fed' : ''}"><path class="wick" d="M${x} 1.05h${w}l-.35 ${BH - 1.1}h-${w - .7}z"/><path class="weave" d="M${x + .2} 1.55h${w - .4}"/>` +
-    `<rect class="label" x="${x + .3}" y=".05" width="${w - .6}" height="1.45" rx=".4"/>${icons}` +
-    `<g transform="translate(${x + w / 2} ${BH - .2}) scale(.042)"><text class="cnt" text-anchor="middle">${b.got}/${b.n}</text></g></g>`;
-}
-// hide = objeto que aún va volando
-function draw(hide = -1) {
-  itsEl.innerHTML = drawOrder().map(i => objSVG(i, ...cellOf(i))).join('');
-  const [fx, fy] = FIT();
-  hudEl.innerHTML = `<rect class="rail" x="0" y="0" width="${n2(L.vw)}" height="${BH}"/>` + st.slots.map((_, s) => basketSVG(s)).join('') +
-    `<g class="fitbtn" transform="translate(${n2(fx)} ${n2(fy)})"><circle r=".85"/><path d="M-.45-.1v-.35h.35M.45 .1v.35h-.35M-.45-.45l.3 .3M.45 .45l-.3-.3"/></g>` +
-    `<rect class="tray" x="${L.tx}" y="${L.ty}" width="${st.cap * SLOT + .4}" height="${TH}" rx=".4"/>` +
-    Array.from({ length: st.cap }, (_, k) => `<rect class="slot" x="${slotPos(k)[0]}" y="${slotPos(k)[1]}" width="2" height="2" rx=".4"/>`).join('') +
-    st.tray.map((i, k) => i === hide ? '' : objSVG(i, ...slotPos(k), false)).join('');
-}
-// lo que ve uitest.js: zona de toque y dibujo de cada objeto que queda, en unidades del viewBox
-const view = () => ({ vw: L.vw, vh: L.vh, vp: [0, L.VY, L.vw, L.VH], k: C.k, tx: C.tx, ty: C.ty, kf: L.kf, kmin: L.kmin, kmax: L.kmax, RW: st.room.RW, RH: st.room.RH, items: st.items.map((t, i) => {
-  if (t.gone) return null; const [x, y] = posOf(i), s = sizeOf(i);
-  return { hit: [...cellOf(i), 2, 2], box: [x + 1 - s / 2, y + 1 - s / 2, s, s] } }), clutter: clut.map(c => c.box), over: clut.map(c => c.top ? c.over : -1) });
+const toUnits = (cx, cy) => { const b = svgEl.getBoundingClientRect(); return [(cx - b.left) * L.w / (b.width || L.w), (cy - b.top) * L.h / (b.height || L.h)] };
+const FIT = () => [L.w - 26, L.VY + 24];
 
-// ---------- la habitación: se dibuja una vez por nivel, detrás de todo ----------
+// ---------- objetos ----------
+// cinta: puestos de RW/bw unidades bajo la estancia; los que no caben esperan fuera (se cuentan en el cartel)
+const posOf = i => { const t = st.items[i]; return t.belt < 0 ? [t.x, t.y] : [(beltRank(st, i) + .5) * st.room.RW / st.bw, st.room.RH + .75 * st.D] };
+const sizeOf = i => 1.25 * st.D * look[i].sc; // el dibujo no llena su cuadro: así se ve del tamaño de su sitio
+const shown = i => !st.items[i].gone && (st.items[i].belt < 0 || beltRank(st, i) < st.bw);
+const drawOrder = () => st.items.map((_, i) => i).filter(shown).sort((a, b) => { const A = st.items[a], B = st.items[b];
+  return (A.belt >= 0) - (B.belt >= 0) || A.z - B.z || A.y - B.y || A.x - B.x });
+// tapado: el mismo dibujo, más oscuro (el color del objeto en JS; los fijos, por variables que heredan los <use>)
+const mix = (a, b, f) => '#' + [1, 3, 5].map(j => Math.round(parseInt(a.substr(j, 2), 16) * (1 - f) + parseInt(b.substr(j, 2), 16) * f).toString(16).padStart(2, '0')).join('');
+const colOf = t => colors[t % colors.length] || '#FF8FA3';
+const useOf = (k, s, rot, c) => `<use href="#o-c${k}" width="24" height="24" transform="rotate(${rot}) scale(${+(s / 24).toFixed(4)}) translate(-12 -12)" style="--c:${c}"/>`;
+function itemSVG(i) {
+  const t = st.items[i], v = look[i], [x, y] = posOf(i), s = sizeOf(i), cov = t.belt < 0 && covered(st, i), c = colOf(t.t);
+  const mv = slide && t.belt >= 0 && beltRank(st, i) >= slide.r ? ` class="mv slide" style="--sx:${n2(slide.d)}px"` : ' class="mv"';
+  return `<g class="it${cov ? ' cov' : ''}" data-i="${i}" transform="translate(${n2(x)} ${n2(y)})"><g${mv}>` +
+    `<ellipse class="shd" cx="${n2(.06 * s)}" cy="${n2(.36 * s)}" rx="${n2(.42 * s)}" ry="${n2(.13 * s)}"/>` + useOf(st.kinds[t.t], s, v.rot, cov ? mix(c, '#2E2233', .42) : c) + '</g></g>';
+}
+function beltSVG() {
+  if (!st.spec.belt) return '';
+  const { RW, RH } = st.room, D = st.D, y = RH + .1, h = 1.3 * D, wait = st.items.filter((t, i) => t.belt >= 0 && !t.gone && !shown(i)).length;
+  let s = `<rect class="beltb" x="-.4" y="${n2(y)}" width="${RW + .8}" height="${n2(h)}" rx=".5"/>`;
+  for (let x = .5; x < RW; x += 1.1) s += `<rect class="roll" x="${n2(x)}" y="${n2(y + .25)}" width=".5" height="${n2(h - .5)}" rx=".25"/>`;
+  s += `<rect class="beltedge" x="-.4" y="${n2(y)}" width="${RW + .8}" height=".28" rx=".14"/><rect class="beltedge" x="-.4" y="${n2(y + h - .28)}" width="${RW + .8}" height=".28" rx=".14"/>`;
+  if (wait) s += `<g transform="translate(${n2(RW - 1.1)} ${n2(y - .5)})"><rect class="beltn" x="-1.3" y="-.55" width="2.6" height="1.1" rx=".55"/><text class="beltt" y=".33" text-anchor="middle">+${wait}</text></g>`;
+  return s;
+}
+
+// ---------- cajas de pedido y bandeja (en píxeles) ----------
+const cap1 = s => s[0].toUpperCase() + s.slice(1);
+const nameOf = b => cap1(ITEM_NAMES[st.kinds[b.k[0]]][0]) + (b.k.length > 1 ? ' o ' + ITEM_NAMES[st.kinds[b.k[1]]][0] : '');
+// en una o dos líneas; si una palabra no cabe, letra más pequeña
+function wrap(txt, wpx) {
+  let fs = 16; const words = txt.split(' '), fit = (ws, f) => { const ls = []; ws.forEach(w => { const l = ls.length ? ls[ls.length - 1] + ' ' + w : null;
+    if (l && l.length * f * .5 <= wpx) ls[ls.length - 1] = l; else ls.push(w) }); return ls };
+  let ls = fit(words, fs);
+  while (fs > 11 && (ls.length > 2 || ls.some(l => l.length * fs * .5 > wpx))) { fs -= 1; ls = fit(words, fs) }
+  return { fs, ls: ls.slice(0, 2) };
+}
+const boxX = s => L.ox + s * (L.bw + GAP);
+const boxMid = s => [boxX(s) + L.bw / 2, 6 + BH * .42];
+const LOCK = '<path class="lockb" d="M-9-2v-6a9 9 0 0 1 18 0v6"/><rect class="lockc" x="-13" y="-3" width="26" height="21" rx="5"/><circle class="lockh" cy="5" r="3"/><rect class="lockh" x="-1.4" y="6" width="2.8" height="6" rx="1"/>';
+function boxSVG(b, s, cls = '') {
+  const x = boxX(s), w = L.bw, h = BH;
+  if (!b) return `<g transform="translate(${n2(x)} 6)"><rect class="oempty" width="${n2(w)}" height="${h}" rx="14"/></g>`;
+  let in_ = '';
+  if (b.lock) in_ = `<g transform="translate(${n2(w / 2)} 36) scale(.85)">${LOCK}</g><text class="olock" x="${n2(w / 2)}" y="66" text-anchor="middle">Llena ${b.lock}</text><text class="olock" x="${n2(w / 2)}" y="80" text-anchor="middle">caja${b.lock > 1 ? 's' : ''} más</text>`;
+  else { const { fs, ls } = wrap(nameOf(b), w - 18), two = b.k.length > 1, ic = two ? 30 : 36, y0 = ls.length > 1 ? 66 : 74;
+    in_ = b.k.map((t, j) => `<g transform="translate(${n2(w / 2 + (two ? (j ? 17 : -17) : 0))} 38)">${useOf(st.kinds[t], ic, 0, colOf(t))}</g>`).join('') +
+      ls.map((l, j) => `<text class="oname" x="${n2(w / 2)}" y="${y0 + j * (fs + 1)}" text-anchor="middle" style="font-size:${fs}px">${l}</text>`).join('') +
+      `<rect class="ocnt" x="${n2(w / 2 - 28)}" y="${h - 13}" width="56" height="26" rx="13"/><text class="ocntt" x="${n2(w / 2)}" y="${h + 6}" text-anchor="middle">${b.got}/${b.n}</text>` }
+  return `<g transform="translate(${n2(x)} 6)"><g class="order${b.lock ? ' locked' : ''}${cls}"><rect class="ob" y="3" width="${n2(w)}" height="${h - 3}" rx="14"/>` +
+    `<rect class="olab" x="7" y="17" width="${n2(w - 14)}" height="${h - 34}" rx="9"/><rect class="olid" x="-3" y="0" width="${n2(w + 6)}" height="13" rx="6"/>${in_}` +
+    (cls === ' shut' ? `<g class="flaps"><rect class="oclose" x="-3" y="0" width="${n2(w + 6)}" height="${h}" rx="14"/><rect class="otape" x="${n2(w / 2 - 9)}" y="0" width="18" height="${h}"/></g>` : '') + '</g></g>';
+}
+const slotSize = () => Math.min(50, (L.w - 30 - (st.cap - 1) * 5) / st.cap);
+const slotPos = k => { const ss = slotSize(), tw = st.cap * ss + (st.cap - 1) * 5; return [(L.w - tw) / 2 + k * (ss + 5) + ss / 2, L.TY + TRH / 2] };
+function traySVG(hide) {
+  const ss = slotSize(), tw = st.cap * ss + (st.cap - 1) * 5 + 18, free = st.cap - st.tray.length;
+  return `<rect class="tray${free <= 1 ? ' low' : ''}" x="${n2((L.w - tw) / 2)}" y="${L.TY}" width="${n2(tw)}" height="${TRH}" rx="20"/>` +
+    Array.from({ length: st.cap }, (_, k) => { const [x, y] = slotPos(k); return `<rect class="slot${k >= cap0 ? ' xtra' : ''}" x="${n2(x - ss / 2)}" y="${n2(y - ss / 2)}" width="${n2(ss)}" height="${n2(ss)}" rx="10"/>` }).join('') +
+    st.tray.map((i, k) => { if (i === hide) return ''; const [x, y] = slotPos(k); return `<g transform="translate(${n2(x)} ${n2(y)})">${useOf(st.kinds[st.items[i].t], ss * .9, 0, colOf(st.items[i].t))}</g>` }).join('');
+}
+// hide = objeto que aún va volando a la bandeja; fresh = cajas recién llegadas (entran con animación)
+function draw(hide = -1, fresh = []) {
+  itsEl.innerHTML = beltSVG() + drawOrder().map(itemSVG).join(''); slide = null;
+  const [fx, fy] = FIT();
+  hudEl.innerHTML = `<rect class="panel" x="-6" y="-6" width="${n2(L.w + 12)}" height="${n2(L.VY + 2)}" rx="16"/>` + st.slots.map((b, s) => boxSVG(b, s, fresh.includes(s) ? (b && b.opened ? ' open' : ' in') : '')).join('') + traySVG(hide) +
+    `<g class="fitbtn" transform="translate(${n2(fx)} ${n2(fy)})"><circle r="18"/><path d="M-8-2v-6h6M8 2v6h-6M-8-8l5 5M8 8l-5-5"/></g>`;
+  st.slots.forEach(b => { if (b) delete b.opened });
+}
+// lo que ve uitest.js: tamaño y sitio de cada objeto que queda, en unidades y en píxeles
+const view = () => ({ w: L.w, h: L.h, bw: L.bw, VY: L.VY, VH: L.VH, k: C.k, tx: C.tx, ty: C.ty, kf: L.kf, kmin: L.kmin, kmax: L.kmax, RW: st.room.RW, H: st.H,
+  items: st.items.map((t, i) => shown(i) ? { x: posOf(i)[0], y: posOf(i)[1], s: sizeOf(i), px: sizeOf(i) * C.k } : null) });
+
 const n2 = v => Math.round(v * 100) / 100;
 const rc = (c, x, y, w, h, r = .06) => `<rect class="${c}" x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(h)}" rx="${r}"/>`;
 const el = (c, x, y, rx, ry = rx) => `<ellipse class="${c}" cx="${n2(x)}" cy="${n2(y)}" rx="${n2(rx)}" ry="${n2(ry)}"/>`;
@@ -104,6 +125,13 @@ const DEFS = '<defs>' +
   '<pattern id="o-gras" width="1.7" height="1.3" patternUnits="userSpaceOnUse"><path class="gr2" d="M.3 1l.08-.3.08.3M1.1 .45l.08-.3.08.3"/></pattern>' +
   '<pattern id="o-ck" width=".9" height=".9" patternUnits="userSpaceOnUse"><rect class="ckb ns" width=".9" height=".9"/><rect class="ck ns" width=".45" height=".9"/><rect class="ck ns" width=".9" height=".45"/></pattern>' +
   '<pattern id="o-zig" width="1" height=".7" patternUnits="userSpaceOnUse"><path class="zz" d="M0 .5L.25 .2L.5 .5L.75 .2L1 .5"/></pattern>' +
+  '<pattern id="o-dia" width="1.6" height="1.6" patternUnits="userSpaceOnUse"><path class="wl2 ns" d="M.8 .2l.6 .6-.6 .6-.6-.6z"/></pattern>' +
+  '<pattern id="o-flw" width="2" height="2" patternUnits="userSpaceOnUse"><circle class="wl2 ns" cx=".5" cy=".5" r=".16"/><circle class="wl2 ns" cx=".75" cy=".5" r=".12"/><circle class="wl2 ns" cx=".25" cy=".5" r=".12"/><circle class="wl2 ns" cx=".5" cy=".25" r=".12"/><circle class="wl2 ns" cx=".5" cy=".75" r=".12"/><circle class="wl2 ns" cx="1.5" cy="1.5" r=".14"/></pattern>' +
+  '<pattern id="o-par" width="2.4" height="1.2" patternUnits="userSpaceOnUse"><path class="gr" d="M0 .6L.6 0M.6 1.2L1.8 0M1.8 1.2L2.4 .6M0 0L1.2 1.2M1.2 0L2.4 1.2"/></pattern>' +
+  '<pattern id="o-cnc" width="2.2" height="1.9" patternUnits="userSpaceOnUse"><circle class="fl2 ns" cx=".4" cy=".5" r=".07"/><circle class="fl2 ns" cx="1.5" cy=".3" r=".05"/><circle class="fl2 ns" cx="1.1" cy="1.3" r=".08"/><circle class="fl2 ns" cx="1.9" cy="1.6" r=".05"/></pattern>' +
+  '<pattern id="o-vpl" width="1.3" height="4" patternUnits="userSpaceOnUse"><path class="gr" d="M.02 0V4"/><circle class="gr" cx=".65" cy=".4" r=".05"/><circle class="gr" cx=".65" cy="3.6" r=".05"/></pattern>' +
+  '<pattern id="o-peg" width=".7" height=".7" patternUnits="userSpaceOnUse"><circle class="dk ns" cx=".35" cy=".35" r=".06"/></pattern>' +
+  '<pattern id="o-sand" width="1.7" height="1.3" patternUnits="userSpaceOnUse"><circle class="sand2 ns" cx=".3" cy=".3" r=".07"/><circle class="sand2 ns" cx="1.2" cy=".9" r=".06"/><circle class="sand2 ns" cx=".9" cy=".2" r=".04"/></pattern>' +
   '<radialGradient id="o-glow"><stop offset="0" stop-color="#FFE3A0" stop-opacity=".7"/><stop offset="1" stop-color="#FFE3A0" stop-opacity="0"/></radialGradient></defs>';
 
 // piezas sueltas en coordenadas propias (origen abajo en el centro, 1 = media celda)
@@ -133,6 +161,27 @@ const books = (x, by, w, hm, r) => { let s = '', bx = x;
     s += r() < .1 && bx + .55 < x + w ? `<rect x="${n2(bx + .1)}" y="${n2(by - bh)}" width="${n2(bw)}" height="${n2(bh)}" fill="${BOOKC[Math.floor(r() * 9)]}" transform="rotate(18 ${n2(bx + .1)} ${n2(by)})"/>` + '' : `<rect x="${n2(bx)}" y="${n2(by - bh)}" width="${n2(bw)}" height="${n2(bh)}" fill="${BOOKC[Math.floor(r() * 9)]}"/>`;
     bx += bw + (r() < .15 ? .25 : .02) }
   return s };
+// lo que hay en las baldas depende de la estancia (LOOK[].shelf): libros, tarros, platos, toallas, cajas, macetas, latas, juguetes…
+function stuff(x, by, w, hm, r) {
+  const k = L.shelf, c = () => BOOKC[Math.floor(r() * 9)]; if (k === 'books' || !k) return books(x, by, w, hm, r);
+  let s = '', bx = x;
+  while (bx < x + w - .5) { const h = hm * (.6 + r() * .4), u = .45 + r() * .25, col = c();
+    s += k === 'jars' ? `<rect x="${n2(bx)}" y="${n2(by - h * .8)}" width="${n2(u + .1)}" height="${n2(h * .8)}" rx=".15" fill="${col}"/>` + rc('cr ns', bx + .08, by - h * .55, u - .06, h * .25, .03) + rc('wd', bx, by - h * .8 - .15, u + .1, .2, .05)
+      : k === 'plates' ? `<ellipse cx="${n2(bx + u / 2)}" cy="${n2(by - hm * .5)}" rx="${n2(u / 2)}" ry="${n2(hm * .5)}" fill="#FFF5E4"/>` + el('ln', bx + u / 2, by - hm * .5, u * .3, hm * .32)
+      : k === 'towels' ? `<rect x="${n2(bx)}" y="${n2(by - h * .8)}" width="${n2(u + .2)}" height="${n2(h * .8)}" rx=".2" fill="${col}"/>` + pa('ln', `M${n2(bx)} ${n2(by - h * .5)}h${n2(u + .2)}`)
+      : k === 'boxes' ? cbox(bx, by, u + .3, h * .8)
+      : k === 'pots' ? pa('pt', `M${n2(bx)} ${n2(by - .4)}h${n2(u)}l-.08 .4h-${n2(u - .16)}z`) + `<circle cx="${n2(bx + u / 2)}" cy="${n2(by - .55)}" r="${n2(u * .45)}" fill="${r() < .5 ? '#6CB25A' : col}"/>`
+      : k === 'cans' ? `<rect x="${n2(bx)}" y="${n2(by - h * .7)}" width="${n2(u)}" height="${n2(h * .7)}" fill="#B7C0C7"/>` + `<rect x="${n2(bx)}" y="${n2(by - h * .5)}" width="${n2(u)}" height="${n2(h * .25)}" fill="${col}"/>`
+      : k === 'toys' ? (r() < .5 ? `<circle cx="${n2(bx + u / 2)}" cy="${n2(by - u / 2)}" r="${n2(u / 2)}" fill="${col}"/>` : `<rect x="${n2(bx)}" y="${n2(by - u)}" width="${n2(u)}" height="${n2(u)}" rx=".05" fill="${col}"/>`)
+      : /* beach */ pa('rd', `M${n2(bx)} ${n2(by - h * .6)}h${n2(u)}l-.08 ${n2(h * .6)}h-${n2(u - .16)}z`);
+    bx += u + .06 + (r() < .2 ? .25 : 0) }
+  return s }
+// herramientas colgadas: martillo, llave, sierra, tijeras de podar… en fila
+const tools = (x, y, r) => [0, 1, 2, 3].map(i => { const tx = x + i * 1.1; return [
+  rc('wdl', tx + .3, y + .3, .22, 2, .05) + rc('mt', tx, y + .1, .8, .4, .08),
+  rc('mt', tx + .3, y + .4, .22, 2, .05) + el('mt', tx + .41, y + .35, .35),
+  pa('mt', `M${n2(tx)} ${n2(y + .5)}h.9v1.8l-.9-.5z`) + rc('rd', tx - .1, y + .2, .5, .7, .1),
+  pa('ln thick metal', `M${n2(tx + .1)} ${n2(y + .3)}l.4 1.8M${n2(tx + .8)} ${n2(y + .3)}l-.4 1.8`) + el('rd', tx + .45, y + 2.3, .2)][Math.floor(r() * 4)] }).join('');
 const wshelf = (x, y, w, r) => books(x + .1, y, w - .2, .75, r) + rc('wd', x, y, w, .16, .03);
 // ventana con cortinas, alféizar, cielo de día o de noche y un rayo de luz en el suelo
 function win(x, y, w, h, lit, beam = true) {
@@ -163,8 +212,30 @@ const flowers = (x, by, w, r) => { let s = ''; for (let fx = x; fx < x + w; fx +
 // deja los objetos (una fila de objetos de pie sobre una balda en y=2 ocupa y=0..2)
 const plank = (x, y, w) => rc('wd', x, y - .05, w, .24, .04);
 const BACK = {
-  bookcase: (x, r) => rc('wdd', x + .15, -2.4, 5.7, 9.4, .08) + [2, 4, 6].map(ys => rc('dk ns', x + .45, ys - 1.85, 5.1, 1.85, 0) + books(x + .55, ys, 4.9, 1.45, r) + plank(x + .3, ys, 5.4)).join('') + rc('wd', x, -2.6, 6, .35, .05),
-  shelves: (x, r) => [2, 5].map(ys => books(x + .4, ys, 2.2 + r() * 2.5, .9, r) + plank(x + .15, ys, 5.7) + pa('wdd', `M${n2(x + .7)} ${n2(ys + .2)}v.5l.5-.5zM${n2(x + 5.3)} ${n2(ys + .2)}v.5l-.5-.5z`)).join(''),
+  bookcase: (x, r) => rc('wdd', x + .15, -2.4, 5.7, 9.4, .08) + [2, 4, 6].map(ys => rc('dk ns', x + .45, ys - 1.85, 5.1, 1.85, 0) + stuff(x + .55, ys, 4.9, 1.45, r) + plank(x + .3, ys, 5.4)).join('') + rc('wd', x, -2.6, 6, .35, .05),
+  shelves: (x, r) => (L.shelf === 'beach' ? rc('wdl', x + .2, -1.6, 5.6, 8.6, .05) + pa('ln', `M${n2(x + 1.6)} -1.6v8.6M${n2(x + 3)} -1.6v8.6M${n2(x + 4.4)} -1.6v8.6`) +
+    Array.from({ length: 6 }, (_, i) => pa(i % 2 ? 'cr' : 'fb', `M${n2(x + i)} -.5h1v1q-.5 .45-1 0z`)).join('') : '') + [2, 5].map(ys => stuff(x + .4, ys, 2.2 + r() * 2.5, .9, r) + plank(x + .15, ys, 5.7) + pa('wdd', `M${n2(x + .7)} ${n2(ys + .2)}v.5l.5-.5zM${n2(x + 5.3)} ${n2(ys + .2)}v.5l-.5-.5z`)).join(''),
+  // taller: tablero de herramientas y balda; banco de trabajo
+  pegboard: (x, r) => rc('peg', x + .4, -2.3, 5.2, 5.4, .1) + `<rect x="${n2(x + .4)}" y="-2.3" width="5.2" height="5.4" fill="url(#o-peg)"/>` + tools(x + .9, -.2, r) + plank(x + .2, 4, 5.6) +
+    pa('wdd', `M${n2(x + .7)} 4.2v.5l.5-.5zM${n2(x + 5.3)} 4.2v.5l-.5-.5z`),
+  workbench: (x, r) => rc('peg', x + .6, -1, 4.8, 3.6, .1) + `<rect x="${n2(x + .6)}" y="-1" width="4.8" height="3.6" fill="url(#o-peg)"/>` + tools(x + 1, -.5, r) +
+    rc('wdd', x + .3, 4.2, .4, 2.8, 0) + rc('wdd', x + 5.3, 4.2, .4, 2.8, 0) + rc('wd', x + .3, 6, 5.4, .25, 0) + rc('wd', x, 3.85, 6, .45, .05) + rc('mt', x + 4.7, 3.3, .9, .55, .05),
+  // cuarto de juegos: pizarra con dibujos de tiza y mesita
+  chalkboard: (x, r) => rc('wdl', x + .45, -1.55, 5.1, 3.9, .1) + rc('chalk', x + .65, -1.35, 4.7, 3.5, .05) +
+    pa('chalkln', `M${n2(x + 1.2)} 1.3l.4-1.2.4 1.2M${n2(x + 1.35)} .9h.5M${n2(x + 2.3)} .1h.5q.3 0 .3.3t-.3.3h-.5v.6h.5q.3 0 .3-.3M${n2(x + 3.8)} .3a.5 .5 0 1 0 0 .8`) +
+    `<circle class="chalkln" cx="${n2(x + 4.6)}" cy=".3" r=".3"/>` + pa('chalkln', `M${n2(x + 4.3)} 1.9l.5-.45.5.45`) + rc('wd', x + .4, 2.2, 5.2, .2, .05) +
+    rc('fb2', x + .6, 4.2, .3, 2.8, 0) + rc('fb2', x + 5.1, 4.2, .3, 2.8, 0) + rc('fb', x + .2, 3.85, 5.6, .4, .1),
+  // tienda: escaparate con toldo; mostrador con caja registradora
+  shopwindow: (x, r, lit) => win(x + 1, .5, 4, 2.9, lit, false) + Array.from({ length: 6 }, (_, i) => pa(i % 2 ? 'cr' : 'fb', `M${n2(x + i)} -.6h1v1q-.5 .45-1 0z`)).join('') +
+    rc('wdl', x + .3, 4.2, 5.4, 2.8, .05) + rc('wd', x + .1, 3.85, 5.8, .4, .05) + pa('ln', `M${n2(x + 3)} 4.4v2.4`),
+  shopcounter: (x, r) => rc('cr', x + 1, -.4, 4, 1.3, .2) + pa('fb', `M${n2(x + 1.4)} .25h3.2`) + rc('wdl', x, 3.2, 6, 3.8, .05) +
+    Array.from({ length: 6 }, (_, i) => rc(i % 2 ? 'fb' : 'fb2', x + .15 + i * .95, 3.5, .8, 3.2, .05)).join('') + rc('wd', x - .05, 2.9, 6.1, .35, .05) +
+    rc('mt', x + 4.3, 1.7, 1.4, 1.2, .1) + rc('dk', x + 4.5, 1.1, 1, .6, .05),
+  // playa: caseta de rayas; duna con tabla de surf o salvavidas
+  hut: (x, r) => rc('cr', x + .9, .9, 4.2, 6.1, .05) + [1, 2, 3].map(i => rc('fb', x + .9 + i * 1.05 - .52, .9, .52, 6.1, 0)).join('') + pa('fb2', `M${n2(x + .5)} 1L${n2(x + 3)} -.9L${n2(x + 5.5)} 1z`) +
+    rc('wd', x + 2.2, 3, 1.6, 4, .1) + el('gd', x + 3.5, 4.6, .1),
+  dune: (x, r) => pa('sand2', `M${n2(x - .4)} 7.1q3.4-2.2 6.8 0z`) + (r() < .5 ? `<ellipse class="fb" cx="${n2(x + 2)}" cy="2.6" rx=".75" ry="3.4" transform="rotate(12 ${n2(x + 2)} 2.6)"/>` + pa('ln', `M${n2(x + 2.1)} -.4l-.3 6`)
+    : rc('wd', x + 4.3, .2, .3, 6.8, .05) + `<circle class="buoy" cx="${n2(x + 4.45)}" cy="1.6" r=".85"/>`) + el('cr', x + 1, 6.6, .3, .18),
   window: (x, r, lit) => win(x + 1, -1.6, 4, 5, lit) + rc('wd', x + .05, 3.8, 5.9, .3, .05) + rc('mt', x + 1.2, 4.6, 3.6, 1.8, .2) + pa('gr', `M${n2(x + 1.8)} 4.8v1.4M${n2(x + 2.4)} 4.8v1.4M${n2(x + 3)} 4.8v1.4M${n2(x + 3.6)} 4.8v1.4M${n2(x + 4.2)} 4.8v1.4`),
   mantel: (x, r, lit) => { lit.push(el('glow ns', x + 3, 5.8, 3)); return rc('brick', x + .5, 2.2, 5, 4.8, .05) + `<rect x="${x + .5}" y="2.2" width="5" height="4.8" fill="url(#o-brk)"/>` + rc('dk', x + 1.6, 3.6, 2.8, 3.4, .9) +
     pa('fire ns', `M${n2(x + 2.3)} 6.9q-.2-1.1 .4-1.6q0 .7 .4 .7q-.1-1 .5-1.4q.2 .9 .6 1.1q.3 .7-.1 1.2z`) + rc('wdd', x, 1.9, 6, .4, .05) + pic(x + 1.4, -2.3, 3.2, 1.8, 2) },
@@ -184,14 +255,31 @@ const BACK = {
     rc('soil ns', x, 5.6, 6, 1.4, .3) + flowers(x + .3, 6.4, 5.4, r),
 };
 const MID = {
-  table: (r, w, cloth = w === 2) => rc('wdd', 3.5, 14, .32, 3, .05) + rc('wdd', 14.2, 14, .32, 3, .05) + rc('wdd', 8.8, 14, .3, 2.6, .05) + rc('wd', 3, 13.9, 12, .6, .1) + rc('wdl', 3, 8.6, 12, 5.6, .4) +
+  table: (r, w, cloth = w === 2 || r() < .3) => rc('wdd', 3.5, 14, .32, 3, .05) + rc('wdd', 14.2, 14, .32, 3, .05) + rc('wdd', 8.8, 14, .3, 2.6, .05) + rc('wd', 3, 13.9, 12, .6, .1) + rc('wdl', 3, 8.6, 12, 5.6, .4) +
     (cloth ? rc('ckb', 3.3, 8.4, 11.4, 6.3, .1) + `<rect x="3.3" y="8.4" width="11.4" height="6.3" fill="url(#o-ck)"/>` + pa('ln', 'M3.3 14.7q.4 .35 .8 0t.8 0t.8 0t.8 0t.8 0t.8 0t.8 0t.8 0t.8 0t.8 0t.8 0t.8 0t.8 0t.8 0') : pa('gr', 'M3.4 10.5h11.2M3.4 12.4h11.2')),
   bed: () => { let q = ''; for (let i = 0; i < 8; i++) for (let j = 0; j < 4; j++) q += rc((i + j) % 2 ? 'fb' : 'fb2', 3.2 + i * 1.45, 11.4 + j * 1.35, 1.45, 1.35, 0);
     return rc('wdd', 2.7, 6.6, 12.6, 3.6, .9) + rc('wd', 3, 7, 12, 2.8, .7) + rc('cr', 3, 9, 12, 8, .4) + el('cr', 6, 10.2, 2.2, .8) + el('cr', 12, 10.2, 2.2, .8) + q + pa('ln', 'M3.2 11.4h11.6') + rc('wdd', 2.7, 16.6, 12.6, .8, .3) },
   sofa: () => rc('wdd', 4, 14.2, .3, .5, 0) + rc('wdd', 13.7, 14.2, .3, .5, 0) + rc('fb', 3.4, 8.2, 11.2, 4, .8) + el('fb2', 6.4, 10, 1.8, .9) + el('fb2', 11.6, 10, 1.8, .9) +
     rc('fb2', 4.9, 11.2, 8.2, 3, .3) + pa('ln', 'M9 11.4v2.6') + rc('fb', 3, 9.6, 2, 4.8, .7) + rc('fb', 13, 9.6, 2, 4.8, .7) + rugE(9, 16, 6, 1.2),
-  rug: (r, w) => w === 3 ? rugE(9, 13, 6.3, 4.2) : w === 9 ? rc('ckb', 3, 9, 12, 8, .1) + '<rect x="3" y="9" width="12" height="8" fill="url(#o-ck)"/>' : rugR(3, 9.2, 12, 7.6, w === 8 ? 'o-ck' : 'o-zig'),
+  // alfombra: redonda, de cuadros, de rombos o de baldosas, cada vez una
+  rug: r => [() => rugE(9, 13, 6.3, 4.2), () => rc('ckb', 3, 9, 12, 8, .1) + '<rect x="3" y="9" width="12" height="8" fill="url(#o-ck)"/>', () => rugR(3, 9.2, 12, 7.6, 'o-zig'), () => rugR(3, 9.2, 12, 7.6, 'o-ck')][Math.floor(r() * 4)](),
   bench: () => rc('wdd', 4.6, 12.2, .3, 2, 0) + rc('wdd', 13.1, 12.2, .3, 2, 0) + [9, 10.2, 11.4].map(y => rc('wd', 4, y, 10, .7, .15)).join('') + rc('wd', 3.8, 11.9, 10.4, .5, .12),
+  // taller: banco de carpintero con tornillo de banco; lona con manchas de pintura
+  worktable: () => rc('wdd', 3.5, 14, .42, 3, .05) + rc('wdd', 14.1, 14, .42, 3, .05) + rc('wd', 3.4, 15.6, 11.2, .3, 0) + rc('wd', 3, 13.9, 12, .6, .1) + rc('wdl', 3, 8.6, 12, 5.5, .15) +
+    pa('gr', 'M3.2 10.4h11.6M3.2 12.2h11.6') + rc('mt', 13.4, 8.1, 1.8, .9, .1) + rc('mt', 14, 7.6, .6, 1.8, .05) + pa('ln thick metal', 'M13.2 8.6h-.9'),
+  tarp: r => rc('cr', 3, 9.2, 12, 7.6, .2) + pa('gr', 'M3 12.6q6 .7 12 0M7 9.2q.4 4 0 7.6M11 9.2q-.4 4 0 7.6') + [0, 1, 2, 3].map(() => el(['rd', 'bl', 'gd', 'lf'][Math.floor(r() * 4)] + ' ns', 4 + r() * 10, 10 + r() * 6, .4 + r() * .5, .25 + r() * .3)).join(''),
+  // cuarto de juegos: alfombra con carretera; tienda india sobre una alfombra redonda
+  playmat: () => rc('mat', 3, 9.2, 12, 7.6, .5) + pa('road', 'M3.6 12.6h4.2q1.6 0 1.6 1.6v2.6M9.4 14.2q0-1.6 1.6-1.6h3.4M9.4 12.6V9.4') + pa('roadd', 'M3.6 12.6h4.2q1.6 0 1.6 1.6v2.6M9.4 14.2q0-1.6 1.6-1.6h3.4M9.4 12.6V9.4') +
+    rc('rd', 4.4, 10, 1.2, 1, .05) + pa('bl', 'M4.2 10.1l1-.8 1 .8z') + rc('gd', 12, 14.6, 1.2, 1, .05) + pa('rd', 'M11.8 14.7l1-.8 1 .8z') + el('lf ns', 13.4, 10.4, .7),
+  tent: () => rugE(8, 13.2, 5.4, 3.6) + pa('ln thick wdline', 'M11.9 7.6L12.6 8.8M13.3 7.6L12.6 8.8') + pa('fb', 'M10 16.5L12.6 8.6L15.2 16.5z') + pa('fb2', 'M11.9 16.5L12.6 12.4L13.3 16.5z') +
+    pa('ln', 'M10.8 14h3.6M11.3 12.2h2.6') + pa('gd', 'M12.6 8.6V7.4l.9.4-.9.4'),
+  // tienda: puesto con faldón de rayas
+  stall: () => rc('wdd', 3.5, 14, .32, 3, .05) + rc('wdd', 14.2, 14, .32, 3, .05) + rc('wd', 3, 13.9, 12, .4, .1) + rc('wdl', 3, 8.6, 12, 5.5, .3) +
+    Array.from({ length: 12 }, (_, i) => rc(i % 2 ? 'fb' : 'cr', 3 + i, 14.2, 1, 1.4, 0)).join('') + pa('ln', 'M3 15.6h12'),
+  // playa: toalla de rayas; castillo de arena
+  towel: r => { const y = 9.4 + r() * .6; return rc('fb', 3.4, y, 11.2, 7, .3) + [1, 3.2, 5.4].map(d => rc('cr', 3.4, y + d, 11.2, .7, 0)).join('') + pa('ln fringe', `M3.8 ${n2(y)}${'v-.25m.35 .25'.repeat(30)}`) },
+  sandcastle: () => pa('sand2', 'M3.4 16.9q5.6-2.6 11.2 0z') + rc('sand2', 6.6, 11.2, 1.5, 4.6, .1) + rc('sand2', 10, 11.2, 1.5, 4.6, .1) + rc('sand2', 7.8, 12.6, 2.6, 3.4, .05) +
+    pa('ln', 'M6.6 11.2v-.5h.5v.5h.5v-.5h.5v.5M10 11.2v-.5h.5v.5h.5v-.5h.5v.5M8.6 16v-1.4a.5 .5 0 0 1 1 0V16') + pa('ln', 'M7.35 11.2v-1.6') + pa('rd', 'M7.35 9.6h.9l-.9.4z') + at(13.6, 16.4, .9, P.duck),
 };
 const SIDE = {
   chair: (x, r) => at(x + 1.5, 14.5, 2.17, P.chair, x > 0),
@@ -200,19 +288,54 @@ const SIDE = {
   boxes: x => cbox(x + .15, 15, 2.7, 2.6) + cbox(x + .4, 12.4, 2.2, 2.2),
   nightstand: x => rc('wd', x + .2, 11, 2.6, 3.4, .1) + pa('ln', `M${x + .4} 12.4h2.2`) + el('gd', x + 1.5, 11.8, .09) + el('gd', x + 1.5, 13.3, .09) + rc('wdd', x + .3, 14.4, .25, .4, 0) + rc('wdd', x + 2.45, 14.4, .25, .4, 0),
   lamp: (x, r, lit) => { lit.push(el('glow ns', x + 1.5, 8, 2.6)); return at(x + 1.5, 13, 1.5, P.lamp) },
+  barrel: x => rc('wd', x + .5, 10.2, 2, 4.6, .6) + pa('gr', `M${x + 1.1} 10.4v4.2M${x + 1.5} 10.3v4.4M${x + 1.9} 10.4v4.2`) + rc('mt', x + .42, 10.9, 2.16, .26, .05) + rc('mt', x + .42, 13.9, 2.16, .26, .05),
+  toolbox: x => cbox(x + .4, 12.4, 2.2, 2.2) + rc('rd', x + .2, 13.3, 2.6, 1.5, .12) + rc('mt', x + .2, 13.3, 2.6, .35, .05) + pa('ln thick metal', `M${x + 1} 13.3v-.5h1v.5`),
+  rockinghorse: x => pa('ln thick wdline', `M${x + .1} 14.3q1.4 1 2.8 0M${x + .8} 14.6l.2-2.2M${x + 2.2} 14.6l-.2-2.2`) + el('wdl', x + 1.5, 12.2, 1.1, .5) +
+    pa('wdl', `M${x + 2.2} 12.1l.5-1.7q.4-.4.9-.1l.3.6-.7.2-.3 1.2z`) + pa('fb', `M${x + 2.5} 10.6l-.5 1.2.4.1zM${x + .5} 12.1l-.6.9.7-.2z`) + el('dk', x + 3.05, 10.9, .06),
+  beanbag: x => el('fb', x + 1.5, 13.4, 1.45, 1.15) + el('fb2', x + 1.4, 12.8, .85, .45) + pa('ln', `M${x + .5} 13.6q1 .5 2 0`),
+  crate: (x, r) => cbox(x + .15, 15, 2.7, 2.6) + rc('wd', x + .3, 12.2, 2.4, 1.8, .05) + pa('ln', `M${x + .3} 12.8h2.4M${x + .3} 13.4h2.4`) +
+    [0, 1, 2].map(i => el(['rd', 'gd', 'lf', 'or'][Math.floor(r() * 4)], x + .75 + i * .75, 11.95, .36)).join(''),
+  parasol: (x, r) => rc('cr', x + 1.44, 9.4, .12, 5.4, .02) + pa('fb', `M${x - .7} 9.8q2.2-2.4 4.4 0z`) + pa('cr', `M${x + .75} 9.8q.75-2.2 .75-2.2q0 0 .75 2.2z`) + el('sand2', x + 1.5, 14.8, .6, .15),
+  deckchair: x => pa('ln thick wdline', `M${x + .3} 14.6l2.2-4.2M${x + 2.7} 14.6l-1.6-2.4M${x + .9} 13.4h1.4`) + pa('fb', `M${x + .7} 13.7l1.9-3.6.4.2-1.7 3.4z`) + pa('fb2', `M${x + .7} 13.7l.6-1.1h1.4l-.7 1.1z`),
+  bucket: x => pa('rd', `M${x + .8} 12.6h1.6l-.25 2h-1.1z`) + pa('ln', `M${x + .8} 12.6q.8-.9 1.6 0`) + pa('ln thick wdline', `M${x + 2.4} 14.6l.5-1.8`) + pa('bl', `M${x + 2.75} 13l.5-.6.2.8z`) + el('sand2', x + 1.6, 14.7, 1.1, .2),
 };
-const WALL = ['o-str', 'o-tile', 'o-dot', 'o-str', 'o-pnl', 'o-brk', 'o-dot', 'o-tile', 'o-pln', ''], FLOOR = ['o-chk', 'o-chk', 'o-pln', 'o-pln', 'o-pln', 'o-pln', 'o-pln', 'o-sml', 'o-pln', 'o-gras'];
+// Cada estancia tiene sus papeles de pared, suelos y paletas [pared, tela] (se elige uno de cada al montar el nivel), lo que hay en
+// las baldas, los trastos que pueden quedar por el suelo de delante y su ambiente: al aire libre (jardín, playa), con bombillas,
+// con tejado o con mascota propia. Las mismas claves que ROOM_KIT en engine.js.
+const LOOK = [
+  { wall: ['o-str', 'o-dia'], floor: ['o-chk', 'o-pln'], pal: [['#F6C9A8', '#B5653B'], ['#F3E1B8', '#3D6FB6'], ['#E8D3E6', '#6E4A80']], shelf: 'books', props: ['rack', 'umbr'] }, // recibidor
+  { wall: ['o-tile', 'o-dot'], floor: ['o-chk', 'o-sml'], pal: [['#C8E6C9', '#2E7D32'], ['#FFE7B3', '#C8553D'], ['#CFE3F5', '#2F6FA8']], shelf: 'jars', props: ['broom'], bulb: 1 }, // cocina
+  { wall: ['o-dot', 'o-str'], floor: ['o-pln', 'o-par'], pal: [['#F3D5B5', '#8E3B2E'], ['#E6E0F5', '#5B4A9E'], ['#F7E9C8', '#2E7D6B']], shelf: 'plates', props: ['umbr'] }, // comedor
+  { wall: ['o-str', 'o-dia', 'o-flw'], floor: ['o-pln', 'o-par'], pal: [['#D6DCEB', '#4B5D8E'], ['#F4D9C6', '#A0453A'], ['#DCEBD5', '#3E7A50']], shelf: 'books', props: ['globe'] }, // salón
+  { wall: ['o-pnl', 'o-str'], floor: ['o-pln', 'o-par'], pal: [['#E6CCB2', '#7F5539'], ['#D9E2D0', '#3E5C3A'], ['#E9D9C9', '#7A2E3A']], shelf: 'books', props: ['globe', 'ladder'] }, // biblioteca
+  { wall: ['o-brk', 'o-pnl'], floor: ['o-pln', 'o-cnc'], pal: [['#EAD9B0', '#8C6A2E'], ['#DADADA', '#5A6B7A']], shelf: 'boxes', props: ['bike', 'ladder'], bulb: 1 }, // trastero
+  { wall: ['o-dot', 'o-flw', 'o-str'], floor: ['o-pln', 'o-par'], pal: [['#EBD3EA', '#7B3F78'], ['#D3E6F2', '#3D6F9E'], ['#F6E2C4', '#C0603A']], shelf: 'books', props: ['rack'] }, // dormitorio
+  { wall: ['o-tile', 'o-dia'], floor: ['o-sml', 'o-chk'], pal: [['#C5ECEE', '#1F7A80'], ['#F7D6E0', '#B04A70'], ['#E3F0D6', '#4E8A3A']], shelf: 'towels', props: [], pet: 'duck' }, // baño
+  { wall: ['o-pln', 'o-vpl'], floor: ['o-pln', 'o-par'], pal: [['#F5D6A3', '#9C5B13'], ['#E3D3C0', '#6B4A8A']], shelf: 'books', props: ['rock', 'globe'], bulb: 1, roof: 1 }, // desván
+  { out: 'garden', floor: ['o-gras'], pal: [['#CFEBC5', '#E58BBA'], ['#D8EEC0', '#E0A030']], shelf: 'pots', props: ['bird', 'broom'], pet: 'can' }, // jardín
+  { wall: ['o-peg', 'o-brk', 'o-vpl'], floor: ['o-cnc', 'o-pln'], pal: [['#D8D2C4', '#C8553D'], ['#CBD8DC', '#2F6FA8'], ['#E4D6B8', '#3E7A50']], shelf: 'cans', props: ['ladder', 'bike', 'broom'], bulb: 1 }, // taller
+  { wall: ['o-flw', 'o-dot', 'o-str'], floor: ['o-chk', 'o-sml'], pal: [['#FFE3A3', '#3F6FD8'], ['#D7F0E4', '#E8505B'], ['#E8DDF8', '#E8902A']], shelf: 'toys', props: ['globe'], flags: 1 }, // cuarto de juegos
+  { wall: ['o-str', 'o-tile'], floor: ['o-chk', 'o-pln'], pal: [['#FBE6C8', '#2E7D6B'], ['#F3D3D3', '#B23A48'], ['#DDE8F3', '#2F5F9E']], shelf: 'jars', props: ['umbr', 'broom'], flags: 1 }, // tienda
+  { out: 'beach', floor: ['o-sand'], pal: [['#BFE8F2', '#E8505B'], ['#C9E6F7', '#2F9E8F'], ['#F2E2B8', '#3D6FB6']], shelf: 'beach', props: [], pet: 'duck' }, // playa
+];
 function scene(room, seed, under = '') {
-  const r = rng(seed), w = room.w, { RW, RH } = room, lit = [], x0 = -40, x1 = RW + 40, y0 = -40, y1 = RH + 40;
-  L.pk = Math.floor(r() * 4);
+  const r = rng(seed ^ room.deco), w = room.w, V = LOOK[w], { RW, RH } = room, lit = [], x0 = -40, x1 = RW + 40, y0 = -40, y1 = RH + 40, pick = a => a[Math.floor(r() * a.length)];
+  L.pk = Math.floor(r() * 4); L.shelf = V.shelf;
+  const [t1, t2] = pick(V.pal);
   let s = '';
-  if (w === 9) s += rc('sk ns', x0, y0, x1 - x0, 7.5 - y0, 0) + `<g class="day">${el('sun ns', RW - 2.5, -1, .8)}</g>` + el('cloud ns', 3, -.5, 1.4, .45) + el('cloud ns', RW * .6, 1, 1.1, .35) +
-    pa('hill ns', `M${x0} 6Q${RW * .3} 2 ${RW * .55} 5.5T${x1} 4V7.5H${x0}Z`);
-  else s += rc('wl ns', x0, y0, x1 - x0, 7 - y0, 0) + `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${7 - y0}" fill="url(#${WALL[w]})"/>`;
-  s += rc('fl ns', x0, 7, x1 - x0, y1 - 7, 0) + `<rect x="${x0}" y="7" width="${x1 - x0}" height="${y1 - 7}" fill="url(#${FLOOR[w]})"/>`;
-  if (w !== 9) s += rc('wdl', x0, 6.75, x1 - x0, .35, 0); // zócalo
-  if (w === 8) s += pa('roof', `M${x0} ${y0}H4L${x0} 3ZM${x1} ${y0}H${RW - 4}L${x1} 3Z`) + pa('cobweb ln', 'M0 -2l1.6 1.6M0 -1.3q.5 0 .6 .6');
-  s += at(1.1, -1.4, .75, P.clock);
+  if (V.out) s += rc('sk ns', x0, y0, x1 - x0, 7.5 - y0, 0) + `<g class="day">${el('sun ns', RW * (.2 + r() * .6), -1, .8)}</g>` + el('cloud ns', 3 + r() * 3, -.5, 1.4, .45) + el('cloud ns', RW * (.5 + r() * .3), 1, 1.1, .35);
+  if (V.out === 'garden') s += pa('hill ns', `M${x0} 6Q${n2(RW * (.2 + r() * .2))} 2 ${n2(RW * .55)} 5.5T${x1} 4V7.5H${x0}Z`);
+  if (V.out === 'beach') s += rc('sea ns', x0, 3.2, x1 - x0, 4.4, 0) + pa('wave', `M${x0} 4.4${'q1 -.4 2 0t2 0'.repeat(Math.ceil((x1 - x0) / 4))}`) + pa('wave', `M${x0} 6.2${'q1 -.4 2 0t2 0'.repeat(Math.ceil((x1 - x0) / 4))}`) +
+    `<g transform="translate(${n2(RW * (.25 + r() * .5))} 3.2)">${pa('cr', 'M-1.2 0h2.4l-.4.5h-1.6z') + pa('cr', 'M0 0v-1.4l.9 1.2z')}</g>`;
+  if (!V.out) s += rc('wl ns', x0, y0, x1 - x0, 7 - y0, 0) + `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${7 - y0}" fill="url(#${pick(V.wall)})"/>`;
+  s += rc(V.out === 'beach' ? 'sand ns' : 'fl ns', x0, 7, x1 - x0, y1 - 7, 0) + `<rect x="${x0}" y="7" width="${x1 - x0}" height="${y1 - 7}" fill="url(#${pick(V.floor)})"/>`;
+  if (V.out === 'beach') s += pa('foam', `M${x0} 7.1${'q.5 .3 1 0t1 0'.repeat(Math.ceil((x1 - x0) / 2))}`);
+  if (!V.out) s += rc('wdl', x0, 6.75, x1 - x0, .35, 0); // zócalo
+  if (V.roof) s += pa('roof', `M${x0} ${y0}H4L${x0} 3ZM${x1} ${y0}H${RW - 4}L${x1} 3Z`) + pa('cobweb ln', 'M0 -2l1.6 1.6M0 -1.3q.5 0 .6 .6');
+  if (!V.out && r() < .7) s += at(r() < .5 ? 1.1 : RW - 1.1, -1.4, .75, P.clock);
+  // banderines de fiesta colgados de lado a lado
+  if (V.flags) s += pa('ln', `M0 -.2Q${RW / 2} 1.4 ${RW} -.2`) + Array.from({ length: Math.floor(RW / 1.2) }, (_, i) => { const fx = .6 + i * 1.2, fy = -.2 + .8 * (1 - ((fx - RW / 2) / (RW / 2)) ** 2);
+    return `<path d="M${n2(fx - .35)} ${n2(fy - .05)}h.7l-.35 .75z" fill="${BOOKC[i % 7]}"/>` }).join('');
   // relleno que asoma por detrás de los muebles (en coordenadas del motor: deshace el espejo)
   if (under) s += room.mirror ? `<g transform="translate(${RW} 0) scale(-1 1)">${under}</g>` : under;
   // muebles: la misma lista que usó el motor para repartir los objetos; los del suelo se dibujan en su banda
@@ -220,116 +343,33 @@ function scene(room, seed, under = '') {
     if (kind === 'back') return s += BACK[k](x, r, lit);
     const pl = [], tf = `translate(${kind === 'mid' ? x - 3 : 0} ${y - 8})`, g = kind === 'mid' ? MID[k](r, w) : SIDE[k](x, r, pl);
     s += `<g transform="${tf}">${g}</g>`; if (pl.length) lit.push(`<g transform="${tf}">${pl.join('')}</g>`) });
-  // el gato dormido en la franja de delante, y algo de suelo
-  const cats = ['#E8A05C', '#9AA0A6', '#4A3B36', '#F2E6D8'], cx = 2 + r() * (RW - 4), fy = RH - 1.4;
-  s += `<g style="--cat:${cats[Math.floor(r() * 4)]}">${at(cx, fy, 1.1, P.cat, r() < .5)}</g>` + (w === 9 ? at(cx > RW / 2 ? 3 : RW - 3, fy + .4, 1, P.can) : w === 7 ? at(cx > RW / 2 ? 3 : RW - 3, fy - .1, 1.2, P.duck) : '');
-  if (w === 1 || w === 5 || w === 8) for (let bx = RW / 6; bx < RW; bx += RW / 3) s += at(bx, -2, 1, P.bulb), lit.push(el('glow ns', bx, -1.2, 3));
-  return `<g${room.mirror ? ` transform="translate(${RW} 0) scale(-1 1)"` : ''}>${s}${rc('nite ns', x0, y0, x1 - x0, y1 - y0, 0)}<g class="lit">${lit.join('')}</g></g>`;
+  // trastos de la estancia en las esquinas de delante, la mascota dormida y algo de suelo
+  const fy = RH - 1.4, cx = 2 + r() * (RW - 4), corner = cx > RW / 2 ? 2.5 : RW - 2.5;
+  if (V.props.length && r() < .8) s += at(RW - corner, fy + .9, .8, P[pick(V.props)], r() < .5);
+  if (V.out !== 'beach') { const cats = ['#E8A05C', '#9AA0A6', '#4A3B36', '#F2E6D8']; s += `<g style="--cat:${pick(cats)}">${at(cx, fy, 1.1, P.cat, r() < .5)}</g>` }
+  if (V.pet) s += at(corner, fy + .2, 1.1, P[V.pet]);
+  if (V.bulb) for (let bx = RW / 6; bx < RW; bx += RW / 3) s += at(bx, -2, 1, P.bulb), lit.push(el('glow ns', bx, -1.2, 3));
+  return `<g class="pal" style="--t1:${t1};--t2:${t2}"${room.mirror ? ` transform="translate(${RW} 0) scale(-1 1)"` : ''}>${s}${rc('nite ns', x0, y0, x1 - x0, y1 - y0, 0)}<g class="lit">${lit.join('')}</g></g>`;
 }
 
-// relleno: cosas de la casa que no se cogen (nunca de las clases de ITEM_SVG ni parecidas), del mismo tamaño y trazo que los
-// objetos, para buscar entre ellas. Cada dibujo es un <symbol> y se pone con <use>: cientos de ellos siguen siendo ligeros.
-const FL = 'style="fill:#FFB02E"';
-const CLUT_SVG = [
-  '<path d="M10 3.5h4v4l2 2.5v10.5a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10l2-2.5z"/><rect class="w" x="8" y="12" width="8" height="5"/><rect class="h" x="9.8" y="2" width="4.4" height="2.2" rx=".5"/>', // botella
-  '<rect class="wd" x="6" y="3" width="12" height="4.2" rx="1"/><rect x="5" y="7" width="14" height="14.5" rx="3"/><rect class="w" x="7.5" y="11" width="9" height="5" rx="1"/>', // tarro
-  '<path d="M11 10.7h10.5v2.6h-1.8v3h-2.4v-3h-1.5v2.3h-2.4v-2.3H11z"/><circle cx="7" cy="12" r="4.8"/><circle class="w" cx="6.4" cy="12" r="1.8"/>', // llave
-  '<path class="k b" d="M11.3 12.6q.7-1.5 1.4 0M2.8 12.2L1.4 8.4M21.2 12.2l1.4-3.8"/><circle cx="7" cy="13" r="4.4"/><circle cx="17" cy="13" r="4.4"/><circle class="w" cx="7" cy="13" r="2.8"/><circle class="w" cx="17" cy="13" r="2.8"/>', // gafas
-  '<circle cx="12" cy="12" r="9"/><path class="w" d="M4.1 7.6h15.8a9 9 0 0 1 1.1 4.4H3a9 9 0 0 1 1.1-4.4z"/><path class="k b" d="M12 3v18"/>', // pelota
-  '<rect x="3.5" y="9.5" width="17" height="11.5" rx="1"/><rect x="2.5" y="7" width="19" height="4" rx="1"/><rect class="w" x="10.6" y="7" width="2.8" height="14"/><path class="w" d="M12 7C9 2.5 5 4 7.5 7zM12 7c3-4.5 7-3 4.5 0z"/>', // regalo
-  '<rect class="wd" x="3" y="3" width="18" height="18" rx="1"/><rect class="w" x="6" y="6" width="12" height="12"/><path d="M6 18l4-6.5 3 4 2-2.5 3 5z"/><circle cx="14.5" cy="9.3" r="1.6"/>', // marco
-  '<circle cx="5.8" cy="5.6" r="2.8"/><circle cx="18.2" cy="5.6" r="2.8"/><path class="k b" d="M7 20l-1.5 2.2M17 20l1.5 2.2"/><circle cx="12" cy="13" r="8.2"/><circle class="w" cx="12" cy="13" r="5.8"/><path class="k b" d="M12 9.3V13l2.6 1.6"/>', // despertador
-  '<circle cx="12" cy="12" r="8.5"/><path class="k" d="M5.2 7.5q7 2 11.5 10.8M4 13.2q8-1 12.8-8.2M8 4.4q4 6 3 15.8M14 20.4q2.2-3.4 6.2-5"/><path class="k b" d="M19.6 16.3q3 2.2 1.4 5.7"/>', // ovillo
-  '<ellipse cx="12" cy="17" rx="10.5" ry="3.6"/><path d="M6.5 16.6V9.2q0-3.2 5.5-3.2t5.5 3.2v7.4z"/><rect class="h" x="6.5" y="12.8" width="11" height="2.3"/>', // sombrero
-  '<path d="M4 3.5h15.5v5.2H10V20H4z"/><path class="k" d="M4 6.1h15.5M4 14h6M7 3.5v5.2"/><path class="k b" d="M5 20v2.6M7 20v2.6M9 20v2.6"/>', // bufanda
-  '<path class="k b" d="M12 7.2q0-3 1.6-4.2"/><path class="g" d="M13 5.2q3-3 5.6-1-2.6 2.6-5.6 1z"/><path d="M12 7.2c-3-2-8-1-8 5 0 5 3.5 9 6 9 1 0 1.3-.6 2-.6s1 .6 2 .6c2.5 0 6-4 6-9 0-6-5-7-8-5z"/><ellipse class="w n" cx="8" cy="11" rx="1.1" ry="1.8"/>', // manzana
-  '<ellipse class="wd" cx="12" cy="21.3" rx="6.5" ry="1.7"/><rect x="8" y="8.5" width="8" height="12.5" rx="1"/><path class="k" d="M10.2 10.5v5.5"/><path class="k b" d="M12 8.5V6.4"/><path ' + FL + ' d="M12 1.6q2.6 2.6 0 5q-2.6-2.4 0-5z"/>', // vela
-  '<rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><g class="h"><circle cx="8" cy="8" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="16" cy="16" r="1.7"/><circle cx="16" cy="8" r="1.7"/><circle cx="8" cy="16" r="1.7"/></g>', // dado
-  '<path class="w" d="M8.5 9.6L22 5.8 11 13z"/><path class="w" d="M8.5 14.4L22 18.2 11 11z"/><circle cx="5.6" cy="7.6" r="3.4"/><circle cx="5.6" cy="16.4" r="3.4"/><circle class="w" cx="5.6" cy="7.6" r="1.5"/><circle class="w" cx="5.6" cy="16.4" r="1.5"/><circle class="h" cx="11" cy="12" r=".9"/>', // tijeras
-  '<path d="M17.5 16.8l4.5 4.2h-7.5z"/><circle cx="12" cy="12" r="8.5"/><circle class="w" cx="12" cy="12" r="4"/><path class="k" d="M12 5.2a6.8 6.8 0 0 1 6.6 5.2"/>', // cinta
-  '<rect x="2.5" y="6" width="19" height="13" rx="1"/><path class="k" d="M3 6.6l9 7 9-7M3 18.4l6.5-5.4M21 18.4l-6.5-5.4"/>', // carta
-  '<rect x="6.5" y="2.5" width="11" height="19" rx="2.2"/><rect class="w" x="8" y="5" width="8" height="12.5" rx=".6"/><circle class="h" cx="12" cy="19.5" r=".9"/>', // móvil
-  '<rect x="2.5" y="6.5" width="19" height="13" rx="2"/><path class="k b" d="M2.5 10.2h19"/><rect class="wd" x="14" y="11.6" width="7.5" height="5" rx="1.5"/><circle class="h" cx="16.4" cy="14.1" r="1"/>', // cartera
-  '<ellipse cx="11" cy="15.2" rx="8.5" ry="5.4"/><circle cx="15.3" cy="8" r="4.3"/><path style="fill:#F08A24" d="M19.1 7.4l3.6 1.1-3.4 1.5z"/><circle class="h" cx="16.4" cy="7" r=".9"/><path class="k" d="M6 14.4q3 3 7 0"/>', // patito
-  '<path class="k b" d="M12 12v8a2 2 0 0 1-4 0"/><path d="M2 12a10 9 0 0 1 20 0q-1.7-1.5-3.3 0q-1.7-1.5-3.3 0q-1.7-1.5-3.4 0q-1.7-1.5-3.3 0q-1.7-1.5-3.3 0q-1.7-1.5-3.4 0z"/><path class="k" d="M12 3.4q-3 3-3.4 8.4M12 3.4q3 3 3.4 8.4"/>', // paraguas
-  '<path class="k b" d="M5.5 8.2L16 3"/><rect x="2.5" y="8" width="19" height="13" rx="2"/><circle class="w" cx="8" cy="14.5" r="3.9"/><circle class="h" cx="8" cy="14.5" r="1.3"/><rect class="w" x="13.5" y="10.8" width="5.5" height="3"/><circle class="h" cx="16.2" cy="17.6" r="1.3"/>', // radio
-  '<rect class="wd" x="10.7" y="2.5" width="2.6" height="6" rx=".8"/><path d="M3 10.5q9-4.5 18 0L12 21.5z"/><path class="k" d="M5 12.3q7-2.6 14 0M8 15.8q4-1.4 8 0"/>', // peonza
-  '<path class="k b" d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/><path d="M3.5 10h17l-1.6 11.2H5.1z"/><rect class="wd" x="10.4" y="12.6" width="3.2" height="2.2" rx=".5"/>', // bolso
-];
-const CLUT_DEFS = '<defs>' + CLUT_SVG.map((d, k) => `<symbol id="o-c${k}" class="sym" viewBox="0 0 24 24" overflow="visible">${d}</symbol>`).join('') + '</defs>';
-const CLUT_C = ['#E8505B', '#3F6FD8', '#D4A017', '#C2185B', '#E8702A', '#8D5A3B', '#7E57C2', '#3FA34D', '#607D8B', '#1C9FB8', '#F4A3B5', '#E3B77A', '#2E7D6B', '#B0B8C0', '#FFD166', '#9C4F96'];
-// tamaño de cada cosa (1 = como un objeto que se coge): dice qué cosas son chiquitas (llaves, dados, cartas), cuáles
-// medianas y cuáles grandes (paraguas, bolsos, radio)
-const CLUT_SZ = [1, .85, .5, .6, .9, 1.1, 1.2, .75, .7, 1.2, 1.4, .55, .7, .45, .65, .55, .55, .55, .6, .6, 1.6, 1.3, .6, 1.35];
-const CLUT_LONG = new Set([0, 2, 10, 12, 14, 17, 20]); // las alargadas a veces están tumbadas
-// se parecen a una clase que se coge (tarro-taza, cinta-plato, bufanda-calcetín, vela-lápiz, paraguas y peonza-lámpara):
-// solo salen en niveles donde esa clase no está, para que nunca se confundan con lo que hay que buscar
-const CLUT_LIKE = { 1: 1, 15: 2, 10: 3, 12: 6, 20: 9, 22: 9 };
-// dónde: en los sitios de los muebles (baldas, mesa, cama, sofá…), por el suelo y colgado en la pared; sin rejilla y nunca
-// toca la celda ni el dibujo de un objeto. Tamaños alrededor del de los objetos, para que no destaquen por grandes: primero
-// las grandes (~20 %, donde quepan), luego las medianas (0,8–1,3 veces un objeto, la mayoría) y al final unas pocas chiquitas
-function clutter(seed) {
-  const r = rng(seed), { RW, RH } = st.room, V = view().items, keep = V.flatMap(g => [g.hit, g.box]), M = .02, out = [], got = new Map();
-  const n = st.items.length, least = Math.max(30, 2 * n), want = Math.max(least, Math.round(80 * RW * RH / 378)), used = new Set(st.items.map(t => t.t));
-  const T = st.items.reduce((a, t, i) => t.pile < 0 ? [a[0] + V[i].box[2], a[1] + 1] : a, [0, 0]).reduce((s, c) => s / c); // tamaño medio de un objeto suelto
-  const kinds = CLUT_SZ.map((_, k) => k).filter(k => !used.has(CLUT_LIKE[k])), cls = (lo, hi) => kinds.filter(k => CLUT_SZ[k] >= lo && CLUT_SZ[k] < hi);
-  const pal = [...CLUT_C, ...S.skin().colors], pick = a => a[Math.floor(r() * a.length)];
-  // libre para un dibujo de media b: dentro de la habitación y lejos (M) de la celda y el dibujo de cada objeto
-  // (por casillas de 1,5: cada objeto se apunta en las que toca con holgura; así cientos de cosas se colocan rápido)
-  const Q = 1.5, key = (x, y) => Math.floor(x / Q) * 4096 + Math.floor(y / Q), near = new Map(), put = (x, y, v) => { const c = key(x, y); near.has(c) ? near.get(c).push(v) : near.set(c, [v]) };
-  keep.forEach(k => { for (let x = k[0] - 2 * Q; x < k[0] + k[2] + 3 * Q; x += Q) for (let y = k[1] - 2 * Q; y < k[1] + k[3] + 3 * Q; y += Q) put(x, y, k) });
-  const free = (x, y, b) => x >= b && y >= b && x <= RW - b && y <= RH - b && !(near.get(key(x, y)) || []).some(k => x + b + M > k[0] && x - b - M < k[0] + k[2] && y + b + M > k[1] && y - b - M < k[1] + k[3]);
-  const grid = (x0, y0, x1, y1) => { const a = []; for (let x = x0; x <= x1 + 1e-9; x += .25) for (let y = y0; y <= y1 + 1e-9; y += .25) a.push([x + (r() - .5) * .4, y + (r() - .5) * .4]); return a.filter(([x, y]) => free(x, y, .3)).sort(() => r() - .5) };
-  const main = [...roomSpots(st.room).flatMap(s => grid(s.x + 1, s.y + 1, s.x + s.w - 1, s.y + s.h - 1)).sort(() => r() - .5), ...grid(1, 8, RW - 1, RH - 1)], wall = grid(1, 1, RW - 1, 7.75);
-  // una cosa de clase k y m veces el tamaño de un objeto en (x, y): giro (a veces tumbada) y la caja que ocupa ya girada
-  const make = (x, y, k, m, ok = free) => {
-    const sc = T * m / 24, rot = CLUT_LONG.has(k) && r() < .35 ? (r() < .5 ? -90 : 90) + Math.round((r() - .5) * 30) : Math.round((r() - .5) * 80);
-    const a = Math.abs(rot) * Math.PI / 180, b = 24 * sc * (Math.abs(Math.cos(a)) + Math.sin(a)) * .92; // las esquinas del cuadro casi nunca tienen dibujo
-    return ok(x, y, b / 2) ? { x, y, sc, rot, b, box: [x - b / 2, y - b / 2, b, b], k, c: pick(pal) } : null };
-  let seq = 0; const add = (c, base = c) => { c.o = (base.y + base.b / 2) * 1e4 + seq++; out.push(c); const g = key(c.x, c.y); got.has(g) ? got.get(g).push(c) : got.set(g, [c]) };
-  // se solapan un poco entre ellas (ov: cuánto de su tamaño pueden pisarse)
-  const crowd = (c, ov) => [-Q, 0, Q].some(dx => [-Q, 0, Q].some(dy => (got.get(key(c.x + dx, c.y + dy)) || []).some(o => Math.max(Math.abs(o.x - c.x), Math.abs(o.y - c.y)) < (1 - ov) * (o.b + c.b) / 2)));
-  const big = cls(1.25, 9), med = cls(.6, 1.25), tiny = cls(0, .6);
-  for (const [ks, lo, hi, quota, ovs, cands] of [[big, 1.3, 1.7, .2 * want, [.15, .3], [main, wall]], [med, .8, 1.3, .8 * want, [.15, .3, .4], [main, wall]], [tiny, .45, .65, want, [.3], [main, wall]], [tiny, .45, .65, least, [.5], [main, wall]]])
-    for (const ov of ovs) for (const cand of cands) for (const [x, y] of cand) {
-      if (out.length >= quota) break;
-      const c = make(x, y, pick(ks), lo + r() * (hi - lo)); if (!c || crowd(c, ov)) continue;
-      add(c);
-      // a veces un montón: 2–5 cosas más, cada una pisando del 40 al 70 % a una del montón y dibujada encima
-      if (ks !== tiny && r() < .35) { const heap = [c];
-        for (let t = 0, more = 2 + Math.floor(r() * 4); t < 12 && more && out.length < quota; t++) {
-          const h = pick(heap), m = .6 + r() * .6, nb = T * m * 1.1, d = (1 - .4 - r() * .3) * (h.b + nb) / 2, a = r() * 6.28;
-          const o = make(h.x + Math.cos(a) * d, h.y + Math.sin(a) * d * .7, pick(r() < .7 ? med : tiny), m); if (o) { add(o, c); heap.push(o); more-- } } } }
-  // lo que queda junto a un mueble (no encima) se dibuja detrás de él y asoma por el borde
-  const spots = roomSpots(st.room), on = c => spots.some(s => c.x > s.x && c.x < s.x + s.w && c.y > s.y && c.y < s.y + s.h);
-  const furn = st.room.pieces.filter(p => p.at !== 'back' && p.k !== 'rug').map(p => { const w = p.at === 'mid' ? 12 : 3; return [st.room.mirror ? RW - p.x - w : p.x, p.y, w, 9] });
-  out.forEach(c => c.behind = !on(c) && furn.some(f => c.box[0] < f[0] + f[2] && f[0] < c.box[0] + c.b && c.box[1] < f[1] + f[3] && f[1] < c.box[1] + c.b) && r() < .5);
-  // medio escondidos: casi la mitad de los objetos libres quedan con una o dos cosas encima (dibujadas sobre ellos). Tapan
-  // como mucho la mitad del dibujo y nunca el centro (radio 0,3 del tamaño); no tocan el dibujo de ningún otro objeto. Solo se ve: el dedo
-  // las atraviesa, el objeto se sigue cogiendo y no se oscurece
-  const ovA = (a, b) => Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]));
-  const lone = st.items.map((_, i) => i).filter(i => st.items[i].pile < 0 && canTap(st, i)).sort(() => r() - .5);
-  const aim = Math.ceil(lone.length * (.42 + r() * .08)); let hid = 0;
-  lone.forEach(i => { if (hid >= aim) return;
-    const g = V[i].box, s = g[2], cx = g[0] + s / 2, cy = g[1] + s / 2; let cov = 0, k = 0;
-    for (let t = 0; t < 150 && k < 2 && cov < .3 * s * s; t++) {
-      const m = .75 + r() * .45, a = r() * 6.28, d = (s + T * m * 1.1) / 2 - s * (.15 + r() * .3);
-      const c = make(cx + Math.cos(a) * d, cy + Math.sin(a) * d, pick(r() < .7 ? med : tiny), m, (x, y, h) => x >= h && y >= h && x <= RW - h && y <= RH - h);
-      if (!c) continue;
-      const A = ovA(c.box, g), ex = Math.max(c.box[0] - cx, 0, cx - c.box[0] - c.b), ey = Math.max(c.box[1] - cy, 0, cy - c.box[1] - c.b);
-      if (A < .08 * s * s || cov + A > .5 * s * s || Math.hypot(ex, ey) < .3 * s + .02) continue;
-      if (V.some((o, j) => j !== i && ovA(c.box, o.box) > 0)) continue; // la celda de otro sí (el dedo pasa), su dibujo no
-      c.top = true; c.over = i; c.o = 0; cov += A; k++; out.push(c) }
-    hid += k > 0 });
-  return out.sort((a, b) => a.o - b.o || a.x - b.x);
-}
-const clutSVG = cl => cl.map(c => `<ellipse class="shd ns" cx="${n2(c.x)}" cy="${n2(c.y + .4 * c.b)}" rx="${n2(.4 * c.b)}" ry="${n2(.1 * c.b + .05)}"/>` +
-  `<use href="#o-c${c.k}" width="24" height="24" transform="translate(${n2(c.x)} ${n2(c.y)}) rotate(${c.rot}) scale(${+c.sc.toFixed(4)}) translate(-12 -12)" style="--c:${c.c}"/>`).join('');
+// Cada dibujo del catálogo es un <symbol> que se pone con <use>: debajo una copia oscura desplazada (el canto), encima el
+// dibujo con su contorno y por último un brillo (degradado de claro arriba a sombra abajo) sobre las mismas formas.
+const ITEM_DEFS = '<style>.sym.gls.gls * { fill: url(#o-gl) }</style><defs><linearGradient id="o-gl" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".7"/><stop offset=".4" stop-color="#fff" stop-opacity="0"/>' +
+  '<stop offset=".62" stop-color="#2E2233" stop-opacity="0"/><stop offset="1" stop-color="#2E2233" stop-opacity=".32"/></linearGradient>' +
+  ITEM_SVG.map((d, k) => `<symbol id="o-c${k}" viewBox="0 0 24 24" overflow="visible"><g class="sym sd" transform="translate(.45 .9)">${d}</g><g class="sym">${d}</g><g class="sym gls">${d}</g></symbol>`).join('') + '</defs>';
 
+// lo que hay bajo el dedo: el objeto de más arriba cuyo círculo contiene el punto; si ese está tapado y otro libre también
+// lo contiene, el libre (el dedo no tiene que ser preciso)
+function itemAt(ux, uy) {
+  if (uy < L.VY) return -1;
+  const x = (ux - C.tx) / C.k, y = (uy - C.ty) / C.k;
+  const hit = drawOrder().reverse().filter(i => { const [cx, cy] = posOf(i), r = .4 * sizeOf(i); return (x - cx) ** 2 + (y - cy) ** 2 <= r * r });
+  return hit.find(i => canTap(st, i)) ?? hit[0] ?? -1;
+}
 // Un dedo arrastra, dos pellizcan, la rueda del ratón acerca; un toque quieto (menos de 12 px) coge lo que hay debajo.
-// Doble toque en el suelo vacío o el botón ⤢: ver toda la habitación. Ni arrastrar ni pellizcar cogen nada.
+// Doble toque en el suelo vacío o el botón ⤢: ver toda la estancia. Ni arrastrar ni pellizcar cogen nada.
 function gestures(svg) {
-  const pt = e => [e.clientX, e.clientY], upp = () => L.vw / (svg.getBoundingClientRect().width || 1);
+  const pt = e => [e.clientX, e.clientY], upp = () => L.w / (svg.getBoundingClientRect().width || L.w);
   const two = () => { const [a, b] = [...ptrs.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, m: toUnits((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) } };
   const startPan = p => { gest.x0 = p[0]; gest.y0 = p[1]; gest.tx = C.tx; gest.ty = C.ty };
   svg.addEventListener('pointerdown', e => {
@@ -360,109 +400,118 @@ function gestures(svg) {
 }
 function tapAt(cx, cy) {
   const [ux, uy] = toUnits(cx, cy), [fx, fy] = FIT();
-  if (Math.hypot(ux - fx, uy - fy) < 1.1) return fitCam();
+  if (Math.hypot(ux - fx, uy - fy) < 22) return fitCam();
   const i = itemAt(ux, uy);
   if (i >= 0) { lastTap = null; return tapItem(i) }
+  if (uy < L.VY) return;
   const now = performance.now();
   if (lastTap && now - lastTap.t < 350 && Math.hypot(cx - lastTap.x, cy - lastTap.y) < 30) { lastTap = null; return fitCam() }
   lastTap = { t: now, x: cx, y: cy };
 }
 function hud() {
-  const n = st.items.length, rest = left(st);
-  S.hud({ progress: 1 - rest / n, count: String(rest), badge: undos, actionOff: !undos || !hist.length || busy,
-    meter: `<span aria-label="Objetos en la bandeja"><svg viewBox="0 0 24 24"><rect x="2" y="9" width="20" height="9" rx="3"/><path d="M6 13h12"/></svg>${st.tray.length}/${st.cap}</span>`,
-    low: st.tray.length >= st.cap - 1 });
+  const n = st.items.length, rest = left(st), free = st.cap - st.tray.length;
+  S.hud({ progress: 1 - rest / n, count: String(rest), badge: extras, actionOff: !extras || over,
+    meter: `<span aria-label="Huecos libres en la bandeja"><svg viewBox="0 0 24 24"><rect x="2" y="9" width="20" height="9" rx="3"/><path d="M6 13h12"/></svg>${free} libre${free === 1 ? '' : 's'}</span>`,
+    low: free <= 1 });
 }
-// el objeto vuela de la habitación a su cesta o a la bandeja; el estado lógico ya cambió
-function fly(i, from, to, then) {
+// vuela de su sitio a la caja o a la bandeja (en píxeles, encogiendo); el estado lógico ya cambió
+function fly(k, c, from, fs, to, ts, then) {
   if (S.reduce) return then();
   const g = document.createElementNS(NS, 'g'), me = run;
-  g.innerHTML = objSVG(i, 0, 0, false); svgEl.appendChild(g);
-  const t0 = performance.now(), dur = 260;
-  const step = now => { if (me !== run) return; const e = Math.min(1, (now - t0) / dur), s = e * e * (3 - 2 * e);
-    g.setAttribute('transform', `translate(${from[0] + (to[0] - from[0]) * s} ${from[1] + (to[1] - from[1]) * s - Math.sin(Math.PI * s) * 1.2})`);
+  g.innerHTML = useOf(k, 24, 0, c); fxEl.appendChild(g);
+  const t0 = performance.now(), dur = 300;
+  const step = now => { if (me !== run) return g.remove(); const e = Math.min(1, (now - t0) / dur), s = e * e * (3 - 2 * e), sz = fs + (ts - fs) * s;
+    g.setAttribute('transform', `translate(${n2(from[0] + (to[0] - from[0]) * s)} ${n2(from[1] + (to[1] - from[1]) * s - Math.sin(Math.PI * s) * 40)}) scale(${+(sz / 24).toFixed(3)})`);
     if (e < 1) return requestAnimationFrame(step); g.remove(); then() };
   requestAnimationFrame(step);
 }
-const plural = (t, n) => ITEM_NAMES[t][n === 1 ? 0 : 1];
-function finish(res) {
-  draw(); hud();
+// la caja llena se cierra (solapas y cinta) y sube; la siguiente entra desde arriba
+function closeBoxes(old) {
+  old.forEach(([b, s]) => { const g = document.createElementNS(NS, 'g'); g.innerHTML = boxSVG({ ...b, got: b.n }, s, ' shut'); fxEl.appendChild(g);
+    setTimeout(() => g.remove(), 700) });
+}
+const plural = t => ITEM_NAMES[st.kinds[t]][1];
+function finish(res, before) {
+  const fresh = st.slots.map((b, s) => b && (b !== before[s] || b.opened) ? s : -1).filter(s => s >= 0);
+  draw(-1, fresh); hud();
   if (res.done) { S.sfx('clear'); S.stat('baskets', res.done) }
-  if (res.jumped) { S.sfx('pop'); S.tip(res.jumped === 1 ? 'Lo que esperaba en la bandeja ha saltado a la cesta nueva.' : `${res.jumped} cosas de la bandeja han saltado a la cesta nueva.`) }
-  if (res.win) { const c = st.cap, ok = Math.max(c - 3, st.peak), stars = Math.max(1, (st.maxFill <= ok ? 3 : st.maxFill <= ok + 1 ? 2 : 1) - (usedUndo ? 1 : 0));
-    return S.end(true, { stars, sub: `Como mucho tuviste ${st.maxFill} de ${c} huecos de la bandeja ocupados.` }) }
+  if (res.jumped) { S.sfx('pop'); S.tip(res.jumped === 1 ? 'Lo que esperaba en la bandeja ha saltado a su caja.' : `${res.jumped} cosas de la bandeja han saltado a su caja.`) }
+  else if (!res.win && !res.lose && st.cap - st.tray.length === 1) S.tip('¡Solo queda un hueco en la bandeja! Coge lo que piden las cajas' + (extras ? ' o pulsa «Hueco extra».' : '.'));
+  else if (st.slots.some(b => b && b.lock) && !told.lock) { told.lock = 1; S.tip('La caja del candado se abre cuando llenes las cajas que indica. Lo que cojas para ella espera en la bandeja.') }
+  if (res.lose) { S.sfx('bump'); S.shake();
+    return S.end(false, { why: 'full', title: '¡Bandeja llena!', sub: `Se llenaron los ${st.cap} huecos. Antes de tocar, mira qué piden las cajas y coge eso primero; deja para luego lo que aún no pide ninguna caja` + (extras ? ', y usa «Hueco extra» cuando quede uno libre.' : '.') }) }
+  if (res.win) { const ok = Math.max(cap0 - 3, st.peak), stars = Math.max(1, (st.maxFill <= ok ? 3 : st.maxFill <= ok + 1 ? 2 : 1) - (usedExtra ? 1 : 0));
+    return S.end(true, { stars, sub: `¡Montón ordenado! Como mucho tuviste ${st.maxFill} de ${cap0} huecos de la bandeja ocupados.` }) }
 }
 function tapItem(i) {
-  if (S.done || busy || !st.items[i] || st.items[i].gone) return;
-  if (boxShut(st, i) && !covered(st, i)) { S.sfx('bump'); S.buzz(30); return S.tip('Esta caja se abre cuando quitas todo lo que tiene alrededor.') }
-  if (!canTap(st, i)) return S.sfx('soft');
-  const before = clone(st), from = posOf(i).map((v, k) => k ? C.ty + v * C.k : C.tx + v * C.k), slots = st.slots.slice(), k = st.tray.length, res = tap(st, i);
-  if (res.full) { S.sfx('bump'); S.shake();
-    return S.end(false, { why: 'full', title: '¡Bandeja llena!', sub: `Ya no cabía nada más y ninguna cesta pedía ${plural(st.items[i].t, 2)}. Mira qué piden las cestas antes de tocar.` }) }
-  hist.push(before); S.stat('items'); S.sfx(res.slot >= 0 ? 'drop' : 'pick'); S.buzz(8); flash = -1;
-  const me = run; busy = true;
-  // mientras vuela se ve la cesta de antes, para que no cambie antes de que llegue
-  const now = st.slots; st.slots = slots.map(b => b && { ...b }); draw(i); st.slots = now; hud();
-  fly(i, from, res.slot >= 0 ? basketPos(res.slot) : slotPos(k), () => { if (me !== run) return; busy = false; finish(res) });
+  if (S.done || over || !st.items[i] || st.items[i].gone) return;
+  const t = st.items[i];
+  if (!canTap(st, i)) { S.sfx('soft'); S.buzz(20);
+    if (!told.cov) { told.cov = 1; S.tip(t.belt >= 0 ? 'Ese aún no ha llegado: coge antes los de delante de la cinta.' : 'Está debajo de otro (por eso se ve oscuro): quita primero lo de encima.') } return }
+  const [x, y] = posOf(i), from = [C.tx + x * C.k, C.ty + y * C.k], fs = sizeOf(i) * C.k, before = st.slots.slice(), old = st.slots.map(b => b && { ...b }), k = st.tray.length;
+  if (t.belt >= 0) slide = { r: beltRank(st, i), d: st.room.RW / st.bw };
+  const res = tap(st, i);
+  S.stat('items'); S.sfx(res.slot >= 0 ? 'drop' : 'pick'); S.buzz(8);
+  if (res.lose || res.win) over = true;
+  // las cajas que se han llenado con este toque se cierran ya; el objeto vuela a su sitio
+  const gone = old.map((b, s) => [b, s]).filter(([b, s]) => b && st.slots[s] !== before[s]);
+  closeBoxes(gone.map(([b, s]) => [b, s]));
+  const inTray = res.slot < 0 && st.tray.includes(i), to = res.slot >= 0 ? boxMid(res.slot) : slotPos(inTray ? st.tray.indexOf(i) : k), ts = res.slot >= 0 ? 36 : slotSize() * .9;
+  draw(inTray ? i : -1, []); hud();
+  const me = run;
+  fly(st.kinds[t.t], colOf(t.t), from, fs, to, ts, () => { if (me === run) finish(res, before) });
 }
-function undo() {
-  if (!undos || !hist.length || busy || S.done) return;
-  const prev = st; st = hist.pop(); undos--; usedUndo = true;
-  flash = st.items.findIndex((t, i) => !t.gone && prev.items[i].gone); // brilla un momento lo que vuelve a su sitio
-  S.sfx('spin'); draw(); hud(); S.tip('El último objeto vuelve a su sitio.');
+function extra() {
+  if (!extras || over || S.done) return;
+  extras--; usedExtra = true; st.cap++; S.sfx('pop'); S.buzz(10); draw(); hud();
+  S.tip(`Un hueco más en la bandeja: ahora caben ${st.cap}.`);
 }
 
 return {
-  key: 'ordena', title: 'Todo en su Sitio', logo: 'Todo en<br>su Sitio', tagline: 'Ordena la Casa del Almendro antes de la visita',
-  worldLen: WORLD_LEN, dailyLevel: 140, firstTip: 'Busca por la habitación lo que no tenga nada encima y tócalo: va a la cesta que lo pide o espera en la bandeja.',
-  modeInfo: { facil: '5 deshacer', medio: '3 deshacer', dificil: '1 deshacer' },
-  actionLabel: 'Deshacer', actionIcon: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
-  stats: [{ key: 'items', label: 'objetos guardados' }, { key: 'baskets', label: 'cestas llenas' }],
+  key: 'ordena', title: 'La Casa Patas Arriba', logo: 'La Casa<br>Patas Arriba', tagline: 'Ordena el montón de la Casa del Almendro',
+  worldLen: WORLD_LEN, dailyLevel: 140,
+  firstTip: 'Toca en el montón lo que piden las cajas de arriba y volará a su caja; lo demás espera en la bandeja (si se llena, pierdes). Ganas al vaciar el montón.',
+  modeInfo: { facil: '3 huecos extra · bandeja de 7', medio: '2 huecos extra · bandeja de 7', dificil: '1 hueco extra · bandeja de 6' },
+  actionLabel: 'Hueco extra', actionIcon: '<rect x="3" y="7" width="18" height="12" rx="3"/><path d="M12 10v6M9 13h6"/>',
+  stats: [{ key: 'items', label: 'objetos ordenados' }, { key: 'baskets', label: 'cajas llenadas' }],
   medals: [
-    { id: 'o500', name: 'Manos ligeras', desc: 'Guarda 500 objetos', ok: s => s.items >= 500 },
-    { id: 'o5k', name: 'Casa de revista', desc: 'Guarda 5.000 objetos', ok: s => s.items >= 5000 },
-    { id: 'b100', name: 'Cestera', desc: 'Llena 100 cestas', ok: s => s.baskets >= 100 },
-    { id: 'b1k', name: 'Reina del orden', desc: 'Llena 1.000 cestas', ok: s => s.baskets >= 1000 },
+    { id: 'o500', name: 'Manos ligeras', desc: 'Ordena 500 objetos', ok: s => s.items >= 500 },
+    { id: 'o5k', name: 'Casa de revista', desc: 'Ordena 5.000 objetos', ok: s => s.items >= 5000 },
+    { id: 'b100', name: 'Empaquetadora', desc: 'Llena 100 cajas', ok: s => s.baskets >= 100 },
+    { id: 'b1k', name: 'Reina del orden', desc: 'Llena 1.000 cajas', ok: s => s.baskets >= 1000 },
   ],
   skins: [
-    { id: 'casa', name: 'Casa', colors: ['#E8505B', '#3F6FD8', '#D4A017', '#C2185B', '#E8702A', '#8D5A3B', '#7E57C2', '#B5653B', '#3FA34D', '#E8A317', '#607D8B', '#1C9FB8'], need: null },
-    { id: 'pastel', name: 'Pastel', colors: ['#EF8A8A', '#82A6EA', '#E0C060', '#E58BBA', '#F4A86A', '#B98B6E', '#A98BD6', '#D9A07E', '#7FC58E', '#F0C36A', '#8FA3B0', '#6FC1CF'], need: { stars: 30 } },
-    { id: 'campo', name: 'Campo', colors: ['#B5543C', '#4D6A99', '#B8962E', '#A44D6E', '#C7792C', '#7A4E2D', '#7A5C99', '#9E6B3D', '#5E8A3A', '#C9A227', '#6B6460', '#3D8783'], need: { stars: 100 } },
-    { id: 'menta', name: 'Menta', colors: ['#E76F51', '#2A9D8F', '#E9C46A', '#F28482', '#F4A261', '#8D6E63', '#9381FF', '#BC6C25', '#52B788', '#FFB703', '#6C757D', '#219EBC'], need: { medal: 'd7' } },
-    { id: 'vivo', name: 'Vivo', colors: ['#FF3D6E', '#3B82F6', '#F2C200', '#EC4899', '#FF8C1A', '#B45309', '#A855F7', '#D97706', '#22C55E', '#FACC15', '#64748B', '#06B6D4'], need: { medal: 'w5' } },
-    { id: 'noche', name: 'Noche', colors: ['#B71C1C', '#0D47A1', '#F9A825', '#880E4F', '#E65100', '#5D4037', '#4A148C', '#8D3B0F', '#1B5E20', '#C49000', '#37474F', '#006064'], need: { medal: 'w10' } },
+    { id: 'casa', name: 'Casa', colors: ['#FF7A8A', '#5DB8F5', '#FFC93C', '#7ED87A', '#B48CF2', '#FF9F4A', '#4FD1C5', '#F78FC8', '#8FA8FF', '#C9E265', '#FFB4A2', '#E8A0FF'], need: null },
+    { id: 'pastel', name: 'Pastel', colors: ['#F7A8B8', '#9CCFF2', '#F6DD8A', '#A8E2A0', '#CDB4F2', '#F9BE8A', '#94E0D6', '#F5B0D9', '#B3C3FF', '#D9EC9A', '#FFC9BC', '#E9C3FF'], need: { stars: 30 } },
+    { id: 'campo', name: 'Campo', colors: ['#D9725E', '#6C9BC9', '#E2B84C', '#86B56A', '#9C84C4', '#E08F4F', '#5FAFA4', '#D486AE', '#7F95D6', '#B4C05A', '#E8A48C', '#B98BC9'], need: { stars: 100 } },
+    { id: 'menta', name: 'Menta', colors: ['#F28482', '#48BFE3', '#F6D365', '#52B788', '#9381FF', '#F4A261', '#2EC4B6', '#F08CAE', '#7AA2F7', '#B5E48C', '#F7B2A1', '#C77DFF'], need: { medal: 'd7' } },
+    { id: 'vivo', name: 'Vivo', colors: ['#FF4D6D', '#3B9CFF', '#FFC300', '#2DD36F', '#A259FF', '#FF7F11', '#00C2A8', '#FF4FB0', '#5B7CFF', '#A6D608', '#FF8C69', '#D26BFF'], need: { medal: 'w5' } },
+    { id: 'noche', name: 'Noche', colors: ['#C0392B', '#1F6FB2', '#D4A017', '#1E8449', '#6C3FB5', '#D35400', '#138D75', '#B03A7A', '#3B4FB8', '#7D9D0B', '#C0664A', '#8E44AD'], need: { medal: 'w10' } },
   ],
   introSprite: (c, i) => `<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" fill="#FFF8EC" stroke="${c}" stroke-width="2"/><g class="sym" transform="translate(20 20) scale(1.15) translate(-12 -12)" style="--c:${c}">${ITEM_SVG[i % ITEM_SVG.length]}</g></svg>`,
   build(ctx) {
-    run++; st = makeLevel(ctx.level, ctx.mode, ctx.seed); hist = []; usedUndo = false; busy = false; flash = -1;
-    undos = ctx.daily ? 3 : st.spec.undos;
-    // el aspecto de cada objeto (giro, tamaño, empujoncito) sale de su propia semilla: no toca la del nivel
+    run++; st = makeLevel(ctx.level, ctx.mode, ctx.seed, !!ctx.daily); over = false; told = {}; cap0 = st.cap; slide = null;
+    extras = ctx.daily ? 2 : st.spec.extra; usedExtra = false;
+    // giro y tamaño de cada objeto: su propia semilla (no toca la del nivel); los grandes del catálogo, algo más grandes
     const r = rng((+ctx.seed || 1) * 13 + ctx.level);
-    look = st.items.map(() => ({ rot: Math.round((r() - .5) * 32), sc: .076 + r() * .005, jx: (r() - .5) * 2 * JIT, jy: (r() - .5) * 2 * JIT }));
-    // tamaños distintos (0,7–1) para que no destaquen por iguales; con su propia semilla, así la escena no cambia. Los de un
-    // estante no: se asoman unos detrás de otros y tienen que seguir solapándose
-    const rv = rng((+ctx.seed || 1) * 13 + ctx.level + 1); look.forEach((v, i) => { const f = .7 + .3 * rv(); if (st.items[i].pile < 0) v.sc *= f });
-    ctx.el.innerHTML = '<svg id="room" role="img" aria-label="Habitación con objetos por ordenar"></svg>'; svgEl = ctx.el.firstChild;
+    look = st.items.map(t => { const sz = CATALOG[st.kinds[t.t]][3]; return { rot: Math.round((r() - .5) * 44), sc: Math.min(1.12, Math.max(.86, .92 + (sz - 1) * .3)) * (.96 + r() * .08) } });
+    ctx.el.innerHTML = '<svg id="room" role="img" aria-label="Montón de objetos por ordenar"></svg>'; svgEl = ctx.el.firstChild;
     const mk = c => { const g = document.createElementNS(NS, 'g'); g.setAttribute('class', c); return g };
-    camEl = mk('cam'); itsEl = mk('its'); hudEl = mk('hud'); const scn = mk('scn'), cl = mk('clut'), ct = mk('clut top');
-    camEl.append(scn, cl, itsEl, ct); svgEl.append(camEl, hudEl);
-    place(); clut = []; clut = clutter((+ctx.seed || 1) * 29 + ctx.level * 7 + 3);
-    scn.innerHTML = DEFS + scene(st.room, Math.floor(r() * 1e9), clutSVG(clut.filter(c => c.behind && !c.top))); clampCam();
-    // el relleno va encima de la escena (salvo lo que asoma tras un mueble), con brillo normal: no parece tapado
-    cl.innerHTML = CLUT_DEFS + clutSVG(clut.filter(c => !c.behind && !c.top)); ct.innerHTML = clutSVG(clut.filter(c => c.top));
+    camEl = mk('cam'); itsEl = mk('its'); hudEl = mk('hud'); fxEl = mk('fx'); const scn = mk('scn');
+    const defs = mk('defs'); defs.innerHTML = ITEM_DEFS; camEl.append(scn, itsEl); svgEl.append(defs, camEl, hudEl, fxEl);
+    place(); scn.innerHTML = DEFS + scene(st.room, Math.floor(r() * 1e9)); clampCam();
     ptrs = new Map(); gest = null; lastTap = null;
     gestures(svgEl);
     colors = S.skin().colors; draw(); hud();
-    // la primera vez que la habitación no cabe entera, cómo se mueve uno por ella: un cartel dentro del tablero que se
-    // desvanece solo (en la línea de ayuda cambiaría el alto del tablero después de medirlo)
-    if (!hinted && (st.room.RW * C.k > L.vw + .01 || st.room.RH * C.k > L.VH + .01)) { hinted = true;
-      const g = mk('zhint'), y = L.VY + L.VH - 3.3;
-      g.innerHTML = `<rect x="${n2(L.vw / 2 - 7.5)}" y="${n2(y)}" width="15" height="2.6" rx="1.3"/><g transform="translate(${n2(L.vw / 2)} ${n2(y + 1.15)}) scale(.045)"><text text-anchor="middle">Pellizca para acercar o alejar</text><text y="20" text-anchor="middle">· arrastra para moverte ·</text></g>`;
+    // la primera vez que el montón no cabe entero, cómo se mueve una por él: un cartel que se desvanece solo
+    if (!hinted && (st.room.RW * C.k > L.w + .5 || st.H * C.k > L.VH + .5)) { hinted = true;
+      const g = mk('zhint'), y = L.h - 58;
+      g.innerHTML = `<rect x="${n2(L.w / 2 - 130)}" y="${n2(y)}" width="260" height="46" rx="23"/><text x="${n2(L.w / 2)}" y="${n2(y + 20)}" text-anchor="middle">Pellizca para acercar o alejar</text><text x="${n2(L.w / 2)}" y="${n2(y + 37)}" text-anchor="middle">· arrastra para moverte ·</text>`;
       svgEl.append(g) }
-    return { seconds: st.seconds };
+    return { seconds: st.seconds, tip: st.spec.belt && ctx.level % 30 > 3 ? 'Abajo hay una cinta: de ella solo se cogen los que han llegado; los de detrás van avanzando.' : '' };
   },
-  action: undo, dbg: () => (st.view = view(), st),
-  skin(k) { colors = k.colors; if (st && svgEl && !busy) draw() },
-  leave() { run++; busy = false },
+  action: extra, dbg: () => (st.view = view(), st.svg = svgEl, st.extras = extras, st),
+  skin(k) { colors = k.colors; if (st && svgEl) draw() },
+  leave() { run++; over = false },
 };
 })();

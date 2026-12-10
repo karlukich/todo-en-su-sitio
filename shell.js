@@ -25,7 +25,24 @@ const raw = { get(k, d) { try { return JSON.parse(localStorage.getItem(P + k)) ?
               set(k, v) { try { localStorage.setItem(P + k, JSON.stringify(v)) } catch {} },
               del(k) { try { localStorage.removeItem(P + k) } catch {} } };
 let player = raw.get('current', null);
+// Jugador por defecto: el último elegido en el menú o en cualquier juego (juegos.current). Si aquí no existe, se da de alta
+// con el modo que ya usa en otros juegos, para no tener que elegirlo al entrar.
+const shared = { get() { try { const v = JSON.parse(localStorage.getItem('juegos.current')); return typeof v === 'string' && v ? v : null } catch { return null } },
+                 set(n) { try { localStorage.setItem('juegos.current', JSON.stringify(n)) } catch {} } };
+{ const def = shared.get(), list = raw.get('profiles', []);
+  if (def) {
+    if (!list.includes(def)) {
+      let mode = 'medio';
+      for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.endsWith(`.p.${def}.mode`)) { try { mode = JSON.parse(localStorage.getItem(k)) || mode } catch {} break } }
+      raw.set(`p.${def}.mode`, mode); raw.set('profiles', [...list, def]);
+    }
+    player = def; raw.set('current', def);
+  } else if (player && list.includes(player)) shared.set(player);
+}
 const store = { get: (k, d) => raw.get(`p.${player}.${k}`, d), set: (k, v) => raw.set(`p.${player}.${k}`, v) };
+// títulos de fin de nivel variados (fijos por nivel, para que no salga siempre el mismo)
+const WIN_T = [[''], ['¡Superado!', '¡Conseguido!', '¡Hecho!', '¡Lo lograste!'], ['¡Muy bien!', '¡Qué bien!', '¡Bien hecho!', '¡Genial!'], ['¡Perfecto!', '¡Impecable!', '¡De diez!', '¡Bordado!', '¡Fantástico!']];
+const pickV = (a, n) => a[(n * 7 + new Date().getDate()) % a.length];
 const COLORS = ['#FF6B6B', '#FF9F43', '#F7B500', '#51CF66', '#22B8CF', '#4C8DFF', '#845EF7', '#F06595'];
 const WORLD_LEN = GAME.worldLen || 30, LAST = WORLD_DATA.length - 1;
 let level = 0, daily = false, done = true, secs = 0, timerId = 0, info = {}, hudState = {};
@@ -172,7 +189,7 @@ function start(l, isDaily = false) {
   $('lvl').textContent = daily ? 'Diario' : 'Nivel ' + l;
   closeModals(); $('intro').classList.remove('open'); applyTheme(w);
   const base = daily ? (store.get('daily', 0) === todayKey() ? 'Reto de hoy ya superado. ¡Puedes repetirlo!' : 'Reto diario: un tablero nuevo cada día.')
-    : l === 1 ? GAME.firstTip : tip && k < 3 && w < LAST ? tip : k === WORLD_LEN - 1 ? '¡Nivel final del mundo! Más grande de lo normal.' : '';
+    : l === 1 ? GAME.firstTip : tip && k < 3 && w < LAST ? tip : k === WORLD_LEN - 1 ? '¡Nivel final del mundo! Un reto un poco más difícil.' : '';
   $('tip').textContent = base;
   const sz = stageSize();
   info = GAME.build({ level: daily ? GAME.dailyLevel : l, daily, mode: daily ? 'medio' : modeKey(player), seed: daily ? todayKey() : l * 7919,
@@ -221,9 +238,9 @@ function end(win, o = {}) {
   $('endMedal').textContent = news.join(' · ');
   const wEnd = win && !daily && worldEnd(level);
   $('endTag').textContent = daily ? 'Reto diario' : 'Nivel ' + level;
-  $('endTitle').textContent = o.title || (wEnd ? '¡Mundo superado!' : win ? ['', '¡Superado!', '¡Muy bien!', '¡Perfecto!'][stars]
-    : o.why === 'time' ? '¡Se acabó el tiempo!' : o.why === 'lives' ? '¡Ups! Sin vidas' : '¡Casi!');
-  $('endSub').textContent = wEnd ? 'Pulsa «Siguiente» para ver qué pasa ahora…' : o.sub || (win ? '' : o.why === 'time' ? 'Hay que ir un poco más rápido. ¡Tú puedes!' : 'Respira y vuelve a intentarlo.');
+  $('endTitle').textContent = o.title || (wEnd ? '¡Mundo superado!' : win ? pickV(WIN_T[stars], level)
+    : o.why === 'time' ? '¡Se acabó el tiempo!' : o.why === 'lives' ? pickV(['¡Ups! Sin vidas', '¡Vaya! Sin vidas', 'Sin vidas esta vez'], level) : pickV(['¡Casi!', '¡Por poco!', '¡Uy, casi!', 'Esta vez no ha salido'], level));
+  $('endSub').textContent = wEnd ? 'Pulsa «Siguiente» para ver qué pasa ahora…' : o.sub || (win ? '' : o.why === 'time' ? 'Hay que ir un poco más rápido. Pulsa «Repetir»: el nivel es el mismo y ya lo conoces.' : 'Pulsa «Repetir»: el nivel es el mismo, así que ya sabes por dónde empezar.');
   $('endStars').innerHTML = [0, 1, 2].map(i => `<svg><use href="#${i < stars ? 'star' : 'star0'}"/></svg>`).join('');
   $('bNext').style.display = win && !daily ? '' : 'none';
   $('bRetry').className = win ? '' : 'primary'; $('bRetry').textContent = win ? 'Repetir' : 'Reintentar';
@@ -297,7 +314,7 @@ function showPlayers() {
   $('mPlayers').classList.add('open');
 }
 function choose(name, play) {
-  player = name; raw.set('current', name);
+  player = name; raw.set('current', name); shared.set(name);
   $('whoName').textContent = name; avatar($('whoAv'), name);
   $('iWhoName').textContent = name; avatar($('iWhoAv'), name);
   if (play || !$('intro').classList.contains('open')) start(store.get('max', 1)); else { closeModals(); showIntro() }

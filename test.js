@@ -1,5 +1,5 @@
-// node test.js: cada nivel muestreado se gana jugando su solución con tap() (la función de la interfaz), cada mundo
-// trae su regla de verdad, el bot ingenuo mide la dificultad y la generación es rápida.
+// node test.js: cada nivel muestreado se gana jugando su solución con tap() (la función de la interfaz), todo objeto del
+// montón pertenece a un pedido, cada mundo trae su regla de verdad, el bot ingenuo mide la dificultad y la generación es rápida.
 const E = require('./engine.js');
 let fails = 0, worst = 0, worstAt = '', count = 0;
 const chk = (c, m) => { if (!c) { fails++; console.log('FALLO', m) } };
@@ -9,89 +9,124 @@ const total = st => st.queue.reduce((a, q) => a + q.n, 0);
 function check(l, mode, seed, tag) {
   const t = Date.now(), st = E.makeLevel(l, mode, seed), ms = Date.now() - t; count++;
   if (ms > worst) { worst = ms; worstAt = tag }
-  chk(total(st) === st.items.length, 'las cestas piden justo lo que hay ' + tag);
-  chk(st.items.every(x => x.t >= 0 && x.t < 12), 'clases válidas ' + tag);
+  chk(total(st) === st.items.length, 'las cajas piden justo todo el montón ' + tag);
+  chk(st.queue.every(q => q.n >= st.spec.lo && q.n <= st.spec.hi), `cajas de ${st.spec.lo} a ${st.spec.hi} ` + tag);
+  chk(st.items.every(x => x.t >= 0 && x.t < st.spec.types), 'clases válidas ' + tag);
   chk(E.replay(st, st.solution), 'bot no gana ' + tag);
   chk(st.solution.length === st.items.length && new Set(st.solution).size === st.items.length, 'solución completa ' + tag);
   chk(st.spec.boss === ((l - 1) % 30 === 29), 'jefe ' + tag);
-  chk(st.slots.every(b => b && b.got === 0), 'empieza con las cestas vacías ' + tag);
+  chk(st.items.every(t => t.belt >= 0 || (t.x >= 0 && t.y >= 0 && t.x <= st.room.RW && t.y <= st.room.RH)), 'dentro de la estancia ' + tag);
   return st;
 }
 for (const mode of ['facil', 'medio', 'dificil']) for (const l of sample) check(l, mode, l * 7919, `${mode} nivel ${l}`);
 for (let k = 0; k < 30; k++) check(140, 'medio', 20260101 + k * 37, 'diario ' + k); // el diario usa la fecha como semilla
 for (const m of ['facil', 'medio', 'dificil']) for (const l of [...bosses, 330, 2010]) chk(E.levelSpec(l, m).n > E.levelSpec(l - 1, m).n, `el jefe es más grande ${m} ${l}`);
-// repartido por la habitación: montoncitos sueltos (grupos unidos por «tapa a») y todo dentro de sus 18×21 unidades
-function groups(st) { const n = st.items.length, par = [...Array(n).keys()], f = i => par[i] === i ? i : (par[i] = f(par[i]));
-  st.cov.forEach((c, i) => c.forEach(j => par[f(i)] = f(j))); const cnt = {}; for (let i = 0; i < n; i++) cnt[f(i)] = (cnt[f(i)] || 0) + 1; return Object.values(cnt) }
-for (const mode of ['facil', 'medio', 'dificil']) for (const l of sample) { const s = E.makeLevel(l, mode, l * 7919), g = groups(s);
-  chk(s.items.every(t => t.x >= 0 && t.y >= 0 && t.x <= s.room.RW - 2 && t.y <= s.room.RH - 2), `dentro de la habitación ${mode} ${l}`);
-  chk(Math.max(...g) <= 6 && g.length >= s.items.length / 4, `montoncitos pequeños ${mode} ${l}: ${g.length} grupos, el mayor ${Math.max(...g)}`) }
-// misma semilla, mismo nivel (también el orden de las cestas)
 chk(JSON.stringify(E.makeLevel(77, 'medio', 5).queue) === JSON.stringify(E.makeLevel(77, 'medio', 5).queue), 'nivel reproducible');
+// curva: el montón y los tipos crecen y la bandeja se estrecha
+{ const a = E.levelSpec(1), b = E.levelSpec(280, 'dificil');
+  chk(a.n <= 20 && a.types <= 3 && a.slots === 2 && a.cap === 7 && a.layers === 2, 'nivel 1 pequeño: pocos pedidos, dos cajas, bandeja de 7');
+  chk(b.n > 3 * a.n && b.types >= 12 && b.layers >= 4 && b.cap <= 6, 'al final: montón grande, muchas clases, más capas, bandeja justa') }
 
-// tapados: no se tocan; al quitar lo de encima, sí
+// tapados: no se tocan; al quitar lo de encima, sí; y lo de encima está más alto y cerca
 { const s = E.makeLevel(1, 'facil', 7919), i = s.items.findIndex((_, i) => E.covered(s, i));
   chk(i >= 0 && !E.canTap(s, i) && !E.tap(s, i), 'tapado no se toca');
+  chk(s.cov[i].every(j => s.items[j].z > s.items[i].z && Math.hypot(s.items[j].x - s.items[i].x, s.items[j].y - s.items[i].y) < E.COVER * s.D), 'lo que tapa está encima y cerca');
   s.cov[i].forEach(j => s.items[j].gone = true); chk(E.canTap(s, i), 'destapado se toca') }
-// a la cesta, a la bandeja, y la cesta nueva se lleva lo que espera en la bandeja
+// un montón denso: casi todo objeto de una capa alta tapa a otro, y hay varias capas
+for (const [l, m] of [[95, 'medio'], [280, 'dificil']]) { const s = E.makeLevel(l, m, l * 7919), up = s.items.filter(t => t.belt < 0 && t.z > 0);
+  chk(up.length > s.items.length / 3 && s.cov.filter(c => c.length).length >= up.length * .9, `montón apilado ${m} ${l}`) }
+// a la caja, a la bandeja, y la caja nueva se lleva lo que espera en la bandeja
 { const s = E.makeLevel(1, 'facil', 7919); s.cov = s.cov.map(() => []);
   const want = s.slots[0].k[0], i = s.items.findIndex(x => x.t === want), r = E.tap(s, i);
-  chk(r.slot === 0 && s.slots[0].got === 1 && !s.tray.length, 'va a su cesta');
-  const nextK = s.queue[s.qi].k, off = s.items.findIndex((x, j) => !x.gone && nextK.includes(x.t) && E.fits(s, x.t) < 0);
-  if (off >= 0) { E.tap(s, off); chk(s.tray.includes(off), 'sin cesta, a la bandeja');
-    for (let g = 0; g < 30 && s.tray.includes(off); g++) E.tap(s, s.items.findIndex(x => !x.gone && E.fits(s, x.t) >= 0));
-    chk(!s.tray.includes(off), 'salta de la bandeja a la cesta nueva') } else chk(false, 'falta objeto para la bandeja') }
-// perder: bandeja llena y el objeto no cabe en ninguna cesta
-// (en algunos niveles no hay bastantes objetos que no pida nadie: se prueba con varias semillas)
+  chk(r.slot === 0 && s.slots[0].got === 1 && !s.tray.length, 'va a su caja');
+  const vis = new Set(s.slots.flatMap(b => b ? b.k : [])), off = s.items.findIndex(x => !x.gone && !vis.has(x.t));
+  if (off >= 0) { const t = s.items[off].t; E.tap(s, off); chk(s.tray.includes(off), 'sin caja, a la bandeja');
+    for (let g = 0; g < 60 && s.tray.includes(off); g++) { const j = s.items.findIndex(x => !x.gone && E.fits(s, x.t) >= 0); if (j < 0) break; E.tap(s, j) }
+    chk(!s.tray.includes(off) && s.slots.some(b => b && b.k.includes(t)) || s.queue.slice(0, s.qi).some(q => q.k.includes(t)), 'salta de la bandeja a la caja nueva') }
+  else chk(false, 'falta objeto para la bandeja') }
+// perder: la bandeja se llena (el toque que ocupa el último hueco)
 { let s, res = null;
-  for (let seed = 7919; seed < 7949 && !(res && res.full); seed++) { s = E.makeLevel(1, 'facil', seed); s.cov = s.cov.map(() => []); res = null;
-    for (let k = 0; k < 40 && !(res && res.full); k++) { const i = s.items.findIndex((x, j) => !x.gone && E.fits(s, x.t) < 0); if (i < 0) break; res = E.tap(s, i) } }
-  chk(res && res.full && s.tray.length === 5, 'bandeja llena') }
+  for (let seed = 7919; seed < 7960 && !(res && res.lose); seed++) { s = E.makeLevel(40, 'facil', seed); s.cov = s.cov.map(() => []); res = null;
+    for (let k = 0; k < 60 && !(res && res.lose); k++) { const i = s.items.findIndex(x => !x.gone && E.fits(s, x.t) < 0 && !s.slots.some(b => b && b.k.includes(x.t))); if (i < 0) break; res = E.tap(s, i) } }
+  chk(res && res.lose && s.tray.length === s.cap && s.cap === 7, 'bandeja llena: se pierde') }
 
 // una regla nueva por mundo
 const lv = (l, m = 'facil') => E.makeLevel(l, m, l * 7919), W = w => w * 30 + 1;
-chk(lv(1).spec.layers === 2 && lv(1).cap === 5 && lv(1).slots.length === 2, 'mundo 1: dos capas, dos cestas, bandeja de 5');
-chk(Math.max(...lv(W(1)).items.map(t => t.z)) >= 2, 'mundo 2: más capas');
-chk(new Set(lv(W(2)).items.map(t => t.t)).size > 5 && lv(W(2)).slots.length === 3, 'mundo 3: más clases y tres cestas');
-{ const s = lv(W(3)), i = s.items.findIndex(t => t.sheet); chk(i >= 0 && !E.faceUp(s, i), 'mundo 4: bajo la sábana');
-  if (i >= 0) { s.cov[i].forEach(j => s.items[j].gone = true); chk(E.faceUp(s, i), 'mundo 4: se ve al destapar') } }
-{ const s = lv(W(4)), pile = s.items.map((t, i) => i).filter(i => s.items[i].pile === 0);
-  chk(pile.length >= 3 && pile.filter(i => E.canTap(s, i)).length === 1 && E.canTap(s, pile[pile.length - 1]), 'mundo 5: estante, solo el de delante') }
-{ const s = lv(W(5)), i = s.items.findIndex(t => t.box); s.cov[i].forEach(j => s.items[j].gone = true);
-  chk(i >= 0 && E.boxShut(s, i) && !E.canTap(s, i) && !E.faceUp(s, i), 'mundo 6: caja cerrada');
-  if (i >= 0) { s.nb[i].forEach(j => s.items[j].gone = true); s.cov[i].forEach(j => s.items[j].gone = true); chk(E.canTap(s, i) && E.faceUp(s, i), 'mundo 6: la caja se abre al despejar alrededor') } }
-{ const s = lv(W(6)); chk(s.queue.some(q => q.k.length === 2) && !lv(W(5)).queue.some(q => q.k.length === 2), 'mundo 7: cestas de dos clases');
-  const has2 = q => new Set(s.items.filter(x => q.k.includes(x.t)).map(x => x.t)).size === 2, b = s.queue.find(q => q.k.length === 2 && has2(q)); chk(!!b, 'mundo 7: las dos clases existen');
-  // parejas fijas: cualquier cesta que pida una de las dos pide las dos, así vale cualquier proporción
-  chk(s.queue.every(q => s.queue.every(o => !o.k.some(t => q.k.includes(t)) || o.k.join() === q.k.join())), 'mundo 7: parejas fijas');
-  const t = E.clone(s); t.cov = t.cov.map(() => []); t.nb = t.nb.map(() => []); const [a, c] = b.k; let at = -1;
-  for (let g = 0; g < 200 && !E.won(t); g++) { const free = t.items.map((_, i) => i).filter(i => !t.items[i].gone);
-    const i = free.find(i => E.fits(t, t.items[i].t) >= 0 && t.items[i].t === a) ?? free.find(i => E.fits(t, t.items[i].t) >= 0 && t.items[i].t !== c) ?? free.find(i => E.fits(t, t.items[i].t) >= 0);
-    if (i === undefined) break; E.tap(t, i) }
-  chk(E.won(t) && !t.tray.length, 'mundo 7: con otra proporción también se vacía todo') }
-chk(lv(W(7)).cap === 4 && lv(W(6)).cap === 5, 'mundo 8: bandeja de 4');
+chk(lv(1).spec.layers === 2 && lv(1).cap === 7 && lv(1).slots.length === 2, 'mundo 1: dos capas, dos cajas, bandeja de 7');
+chk(lv(W(1)).spec.layers >= 3 && Math.max(...lv(W(1)).items.map(t => t.z)) >= 2 && lv(W(0) + 5).spec.layers === 2, 'mundo 2: más capas');
+chk(lv(W(2)).slots.length === 3 && lv(W(1)).slots.length === 2 && lv(W(2)).spec.types > lv(W(1) + 28).spec.types, 'mundo 3: tres cajas y más clases');
+{ const s = lv(W(3)); chk(s.queue.some(q => q.lock) && !lv(W(2)).queue.some(q => q.lock), 'mundo 4: cajas con candado');
+  // la caja con candado no acepta nada; al llenar las cajas que pide, se abre y se lleva lo que espera en la bandeja
+  const t = E.clone(s); t.cov = t.cov.map(() => []); t.bw = 99; let seen = false, opened = false;
+  for (let g = 0; g < 400 && !E.won(t); g++) { const lk = t.slots.findIndex(b => b && b.lock);
+    if (lk >= 0 && !seen) { seen = true; const k = t.slots[lk].k[0], j = t.items.findIndex(x => !x.gone && x.t === k && E.fits(t, k) < 0);
+      if (j >= 0) { const r = E.tap(t, j); chk(r.slot < 0 && t.tray.includes(j), 'mundo 4: lo de la caja cerrada espera en la bandeja') } }
+    const i = t.items.findIndex(x => !x.gone && E.fits(t, x.t) >= 0); if (i < 0) break;
+    const before = t.slots.map(b => b && b.lock), r = E.tap(t, i); if (before.some((v, s2) => v && t.slots[s2] && !t.slots[s2].lock)) opened = true; if (r.lose) break }
+  chk(seen && opened, 'mundo 4: el candado se abre al llenar otras cajas') }
+{ const W5 = require('./worlds.js'), like = new Map(); W5.ITEM_LIKE.forEach((g, gi) => g.forEach(k => like.set(k, gi)));
+  const pairs = l => { const ks = E.kindsOf(l, 'facil'); return ks.filter(k => like.has(k) && ks.some(o => o !== k && like.get(o) === like.get(k))).length };
+  chk(Array.from({ length: 30 }, (_, k) => pairs(W(4) + k)).filter(n => n >= 2).length >= 25, 'mundo 5: objetos parecidos a la vez');
+  chk(Array.from({ length: 30 }, (_, k) => pairs(W(3) + k)).filter((n, k) => n && !E.levelSpec(W(3) + k).like).length <= 3, 'mundo 5: antes, los parecidos casi nunca coinciden') }
+{ const s = lv(W(5)), belt = s.items.map((_, i) => i).filter(i => s.items[i].belt >= 0);
+  chk(belt.length >= 6 && !lv(W(4)).items.some(t => t.belt >= 0), 'mundo 6: hay cinta');
+  const reach = belt.filter(i => E.canTap(s, i)); chk(reach.length === s.bw && reach.every(i => s.items[i].belt < s.bw), 'mundo 6: solo se cogen los que han llegado');
+  const t = E.clone(s); t.items[reach[0]].gone = true; chk(E.canTap(t, belt.find(i => s.items[i].belt === s.bw)), 'mundo 6: al coger uno, avanza el siguiente') }
+{ const s = lv(W(6)); chk(s.queue.some(q => q.k.length === 2) && !lv(W(5)).queue.some(q => q.k.length === 2), 'mundo 7: cajas de dos objetos');
+  chk(s.queue.every(q => s.queue.every(o => !o.k.some(t => q.k.includes(t)) || o.k.join() === q.k.join())), 'mundo 7: parejas fijas (vale cualquier proporción)');
+  const b = s.queue.find(q => q.k.length === 2); chk(b && b.k.every(k => s.items.some(x => x.t === k)), 'mundo 7: las dos clases existen') }
+chk(lv(W(7), 'medio').cap === 5 && lv(W(7)).cap === 6 && lv(W(6)).cap === 7, 'mundo 8: bandeja pequeña (5; 6 en Fácil)');
 chk(lv(W(8)).seconds > 0 && !lv(W(7)).seconds, 'mundo 9: reloj');
-{ const s = lv(W(9) + 2); chk(s.cap === 4 && s.seconds && s.spec.piles && s.items.some(t => t.sheet) && s.items.some(t => t.box) && s.queue.some(q => q.k.length === 2), 'mundo 10: todo junto') }
-{ const s = lv(2000); chk(s.items.length <= 90, 'sin fin acotado') }
+{ const s = lv(W(9) + 2, 'medio'); chk(s.cap === 5 && s.seconds && s.queue.some(q => q.lock) && s.items.some(t => t.belt >= 0) && s.queue.some(q => q.k.length === 2) && s.spec.like, 'mundo 10: todo junto') }
+{ const s = lv(2000); chk(s.items.length <= 140, 'sin fin acotado') }
+{ const Wd = require('./worlds.js'); chk(Wd.WORLD_DATA.slice(0, 10).every((w, i) => w.news && (i === 0 || w.tip || i === 9)), 'cada mundo cuenta su regla') }
 
-// bot ingenuo, como una jugadora que no conoce la solución: mete lo que piden las cestas y, si no hay, lo que más se repite
-// entre bandeja y objetos libres. No tiene que ganar siempre (para eso está deshacer): mide cuánto cuesta cada mundo.
-function naive(st) {
-  const s = E.clone(st);
-  for (let guard = 0; guard < 400; guard++) {
+// variedad: niveles 1-300 de cada modo
+{ const W = require('./worlds.js');
+  chk(E.KINDS === W.ITEM_SVG.length && E.KINDS === W.ITEM_NAMES.length && E.KINDS >= 80, `catálogo: ${E.KINDS} en el motor, ${W.ITEM_SVG.length} dibujos`);
+  chk(new Set(W.ITEM_SVG).size === E.KINDS && new Set(W.ITEM_NAMES.map(n => n[0])).size === E.KINDS, 'cada objeto con dibujo y nombre propios');
+  chk(W.ITEM_SVG.every(d => (d.match(/<g\b/g) || []).length === (d.match(/<\/g>/g) || []).length && !/<(path|rect|circle|ellipse)\b[^>]*[^/]>/.test(d)), 'dibujos bien cerrados');
+  for (const mode of ['facil', 'medio', 'dificil']) {
+    const seq = [], rooms = [];
+    for (let l = 1; l <= 300; l++) { const st = E.makeLevel(l, mode, l * 7919); seq.push(new Set(st.items.map(x => st.kinds[x.t]))); rooms.push(st.room);
+      chk(st.kinds.length === st.spec.types && st.kinds.every(k => k >= 0 && k < E.KINDS), `clases del nivel en el catálogo ${mode} ${l}`);
+      if (st.spec.locks) chk(st.queue.some(q => q.lock), `hay candados ${mode} ${l}`);
+      if (st.spec.belt) chk(st.items.some(t => t.belt >= 0), `hay cinta ${mode} ${l}`) }
+    const all = new Set(seq.flatMap(s => [...s])), adj = seq.slice(1).filter((s, i) => [...s].some(k => seq[i].has(k))).length;
+    let max20 = 0; for (let i = 0; i + 20 <= 300; i++) { const c = {}; seq.slice(i, i + 20).forEach(s => s.forEach(k => c[k] = (c[k] || 0) + 1)); max20 = Math.max(max20, ...Object.values(c)) }
+    const kinds = new Set(rooms.map(r => r.w)), same = rooms.slice(1).filter((r, i) => r.w === rooms[i].w).length;
+    console.log(`variedad ${mode}: ${all.size} objetos distintos, ${adj} niveles repiten objeto del anterior, como mucho ${max20} veces en 20 niveles; ${kinds.size} estancias, ${same} seguidas iguales`);
+    chk(all.size >= 140, `casi todo el catálogo sale ${mode}: ${all.size}`);
+    chk(!adj, `ningún objeto en dos niveles seguidos ${mode}: ${adj}`);
+    chk(max20 <= 3, `cada objeto como mucho 3 veces en 20 niveles ${mode}: ${max20}`);
+    chk(kinds.size === E.ROOMS, `todas las estancias salen ${mode}: ${kinds.size}`);
+    chk(!same, `la estancia cambia cada nivel ${mode}: ${same}`) }
+  chk(Array.from({ length: 10 }, (_, w) => E.roomOf(w * 30 + 1) === w && E.roomOf(w * 30 + 30) === w).every(Boolean), 'cada mundo empieza y acaba en su estancia');
+  const days = Array.from({ length: 7 }, (_, k) => E.makeLevel(140, 'medio', 20260101 + k, true));
+  chk(new Set(days.map(d => d.room.w)).size >= 3 && new Set(days.map(d => d.kinds.join())).size === 7, 'el reto diario cambia cada día') }
+
+// bot ingenuo, como una jugadora que no conoce la solución: mete lo que piden las cajas y, si no hay, lo que más se repite
+// entre bandeja y objetos libres (prefiere lo que destapa más). Gasta los huecos extra del modo desde el principio.
+// No tiene que ganar siempre: mide cuánto cuesta cada mundo.
+function naive(st, extra = 0) {
+  const s = E.clone(st); s.cap += extra;
+  for (let guard = 0; guard < 600; guard++) {
     const free = s.items.map((_, i) => i).filter(i => E.canTap(s, i)); if (!free.length) return false;
     const inTray = t => s.tray.filter(j => s.items[j].t === t).length, freeSame = t => free.filter(j => s.items[j].t === t).length;
-    const score = i => { const t = s.items[i].t; return E.fits(s, t) >= 0 ? 1000 : inTray(t) * 10 + freeSame(t) };
+    const opens = i => s.items.reduce((a, _, j) => a + (s.cov[j].includes(i) && !s.items[j].gone), 0);
+    const locked = t => s.slots.some(b => b && b.lock && b.k.includes(t));
+    const score = i => { const t = s.items[i].t; return E.fits(s, t) >= 0 ? 1000 + opens(i) : locked(t) * 40 + inTray(t) * 10 + freeSame(t) + opens(i) * 3 };
     const r = E.tap(s, free.reduce((a, b) => score(b) > score(a) ? b : a));
-    if (r.win) return true; if (r.full) return false;
+    if (r.win) return true; if (r.lose) return false;
   }
   return false;
 }
 const rates = {};
-for (const m of ['facil', 'medio', 'dificil']) rates[m] = Array.from({ length: 10 }, (_, w) => { let ok = 0; for (let k = 0; k < 30; k++) { const l = w * 30 + 1 + k; ok += naive(E.makeLevel(l, m, l * 7919)) } return Math.round(ok * 100 / 30) });
-console.log('bot ingenuo (% ganadas sin deshacer, mundos 1-10):'); for (const m in rates) console.log('  ' + m.padEnd(8) + rates[m].map(x => String(x).padStart(4)).join(''));
+for (const m of ['facil', 'medio', 'dificil']) rates[m] = Array.from({ length: 10 }, (_, w) => { let ok = 0; for (let k = 0; k < 30; k++) { const l = w * 30 + 1 + k; const st = E.makeLevel(l, m, l * 7919); ok += naive(st, st.spec.extra) } return Math.round(ok * 100 / 30) });
+console.log('bot ingenuo (% ganadas gastando los huecos extra del modo, mundos 1-10):'); for (const m in rates) console.log('  ' + m.padEnd(8) + rates[m].map(x => String(x).padStart(4)).join(''));
 chk(rates.facil.every(x => x >= 60), 'Fácil cómodo en todos los mundos (bot ingenuo ≥ 60%)');
-for (let w = 0; w < 10; w++) { const p = E.levelSpec(W(w)); console.log(`mundo ${w + 1}: ${p.n} objetos, ${p.layers} capas, ${p.types} clases, ${p.slots} cestas, bandeja ${p.cap}`,
-  p.sheet ? 'sábanas' : '', p.piles ? 'estantes' : '', p.boxes ? 'cajas' : '', p.two ? 'cestas dobles' : '', p.timer ? 'reloj' : '') }
+chk(rates.dificil.reduce((a, b) => a + b) < rates.facil.reduce((a, b) => a + b), 'Difícil cuesta más que Fácil');
+for (let w = 0; w < 10; w++) { const p = E.levelSpec(W(w)); console.log(`mundo ${w + 1}: ${p.n} objetos, ${p.layers} capas, ${p.types} clases, ${p.slots} cajas, bandeja ${p.cap}`,
+  p.locks ? 'candados' : '', p.like ? 'parecidos' : '', p.belt ? 'cinta' : '', p.two ? 'cajas dobles' : '', p.timer ? 'reloj' : '') }
 console.log(`${count} niveles ganados por el bot · fallos: ${fails} · generación más lenta: ${worst}ms (${worstAt})`);
 process.exit(fails ? 1 : 0);
