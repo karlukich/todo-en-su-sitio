@@ -100,7 +100,7 @@ function layout(p, r) {
   const sh = Array.from({ length: p.layers }, (_, z) => q ** z), sum = sh.reduce((a, b) => a + b);
   const cnt = []; let acc = 0; sh.forEach(v => { const a = acc + v / sum * n; cnt.push(Math.round(a) - Math.round(acc)); acc = a });
   let md = .68 * D; const W = n > 95 ? 24 : 18;
-  let h = Math.max(n > 24 ? 12 : 7, cnt[0] * md * md * 2.1 / W + .9 * D); // al menos hasta la pared: el montón llena el suelo
+  let h = Math.max(.9 * W, cnt[0] * md * md * 2.1 / W + .9 * D); // el montón llena el suelo que se ve en un móvil en vertical
   const bands = Math.min(3, Math.max(1, Math.ceil((h + .5 - 12) / 9))), room = pickRoom(p.room, r, W / 6, bands), RH = room.RH;
   if (h > RH - .4) { md *= Math.sqrt((RH - .4) / h); h = RH - .4 }
   const xa = .48 * D, xb = W - .48 * D, ya = RH - h + .5 * D, yb = RH - .5 * D, its = [], byZ = [];

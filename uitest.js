@@ -15,12 +15,13 @@ chk(Object.values(JSON.parse(H.store['ordena.p.Ana.stars'])).every(s => s === 3)
 // al ganar, el montón queda vacío y no queda ninguna caja
 { H.play(2); playSolution(); const s = st(); chk(H.ended() && s.items.every(t => t.gone) && s.slots.every(b => !b) && !s.tray.length, 'se gana con el montón vacío y todas las cajas llenas') }
 
-// todas las estancias y todos sus muebles se dibujan
-{ const want = new Set(H.eval('ROOM_KIT').flat(2)), seen = new Set(), rooms = new Set();
-  for (let l = 1; l <= 300 && seen.size < want.size; l++) { H.play(l); const s = st(), html = svgOf().children[1].children[0].innerHTML;
-    s.room.pieces.forEach(p => seen.add(p.k)); rooms.add(s.room.w); if (!/class="pal"/.test(html) || html.length < 2000) { chk(false, `escena vacía nivel ${l}`); break } }
-  chk(seen.size === want.size && rooms.size === H.eval('ROOMS'), `se dibujan las ${rooms.size} estancias y ${seen.size} de ${want.size} muebles`) }
-// en un móvil de 375 px (tablero de unos 355×520) los objetos miden 56–80 px con la cámara de partida y su zona de toque
+// todas las estancias se dibujan, cada una con su suelo propio, baldosas, paredes y muebles (las piezas del motor salen todas)
+{ const want = new Set(H.eval('ROOM_KIT').flat(2)), seen = new Set(), floors = new Map();
+  for (let l = 1; l <= 300 && (seen.size < want.size || floors.size < H.eval('ROOMS')); l++) { H.play(l); const s = st(), html = svgOf().children[1].children[0].innerHTML;
+    s.room.pieces.forEach(p => seen.add(p.k)); floors.set(s.room.w, (html.match(/<rect fill="(#[0-9A-F]{6})"/) || [])[1]);
+    if (!/class="pal"/.test(html) || !/class="tile"/.test(html) || (html.match(/<path /g) || []).length < 60) { chk(false, `escena vacía nivel ${l}`); break } }
+  chk(seen.size === want.size && floors.size === H.eval('ROOMS') && new Set(floors.values()).size === floors.size, `se dibujan las ${floors.size} estancias, cada una con su suelo, y salen ${seen.size} de ${want.size} muebles`) }
+// en un móvil de 375 px (tablero de unos 355×520) los objetos ocupan un hueco de 56–80 px con la cámara de partida y su zona de toque
 // es de 44 px o más; las cajas, la bandeja y el montón caben; los nombres de las cajas caben en su etiqueta
 { const El = H.$('board').constructor, gbr = El.prototype.getBoundingClientRect;
   El.prototype.getBoundingClientRect = () => ({ width: 355, height: 520, left: 0, top: 0 });
@@ -53,14 +54,17 @@ const taken = () => st().items.filter(t => t.gone).length;
   ev('pointerdown', 1, 180, 400); ev('pointermove', 1, 120, 380); ev('pointermove', 1, 100, 370); ev('pointerup', 1, 100, 370);
   let w = st().view; chk(w.tx < v.tx && !taken(), 'arrastrar mueve el montón y no coge nada');
   ev('pointerdown', 1, 180, 400); ev('pointermove', 1, 5180, 5300); ev('pointerup', 1, 5180, 5300); w = st().view;
-  chk(w.tx === 0 && Math.abs(w.ty - (w.H * w.k <= w.VH ? w.VY + (w.VH - w.H * w.k) / 2 : w.VY)) < 1e-9, 'no se sale por arriba a la izquierda');
+  chk(w.tx === 0 && Math.abs(w.ty0 - (w.H * w.k <= w.VH ? w.VY + (w.VH - w.H * w.k) / 2 : w.VY)) < 1e-9, 'no se sale por arriba a la izquierda');
   ev('pointerdown', 1, 180, 400); ev('pointermove', 1, -5000, -5000); ev('pointerup', 1, -5000, -5000); w = st().view;
   chk(Math.abs(w.tx - (w.w - w.RW * w.k)) < 1e-9, 'no se sale por la derecha');
   ev('pointerdown', 1, 150, 400); ev('pointerdown', 2, 210, 400); ev('pointermove', 2, 270, 400); ev('pointerup', 2, 270, 400); ev('pointerup', 1, 150, 400);
   w = st().view; chk(w.k > k0 * 1.5 && !taken(), `pellizcar acerca y no coge nada: k ${w.k.toFixed(1)}`);
   ev('pointerdown', 1, 150, 400); ev('pointerdown', 2, 210, 400); ev('pointermove', 2, 3000, 400); ev('pointerup', 2, 3000, 400); ev('pointerup', 1, 150, 400);
-  chk(st().view.k === st().view.kmax, 'no se acerca más del máximo');
-  w = st().view; const i = st().items.findIndex((t, i) => { if (!can(i) || t.belt >= 0) return false; const [x, y] = [w.tx + t.x * w.k, w.ty + t.y * w.k]; return x > 30 && x < w.w - 60 && y > w.VY + 60 && y < w.h - 10 });
+  chk(st().view.k === st().view.kmax && !taken(), 'no se acerca más del máximo');
+  // con zoom, se arrastra hasta el objeto libre más cercano al centro del montón y se toca
+  w = st().view; { const s = st(), mx = s.room.RW / 2, my = (s.top + s.room.RH) / 2, j = s.items.map((t, i) => i).filter(i => can(i) && s.items[i].belt < 0).sort((a, b) => Math.hypot(s.items[a].x - mx, s.items[a].y - my) - Math.hypot(s.items[b].x - mx, s.items[b].y - my))[0], [x, y] = pxOf(w, s.items[j].x, s.items[j].y);
+    ev('pointerdown', 1, 180, 400); ev('pointermove', 1, 180 + (180 - x), 400 + (360 - y)); ev('pointerup', 1, 180 + (180 - x), 400 + (360 - y)); w = st().view }
+  const i = st().items.findIndex((t, i) => { if (!can(i) || t.belt >= 0) return false; const [x, y] = [w.tx + t.x * w.k, w.ty + t.y * w.k]; return x > 30 && x < w.w - 60 && y > w.VY + 60 && y < w.h - 10 });
   chk(i >= 0, 'hay un objeto libre a la vista con zoom');
   if (i >= 0) { const [cx, cy] = pxOf(w, st().items[i].x, st().items[i].y); ev('pointerdown', 3, cx, cy); ev('pointerup', 3, cx, cy); chk(st().items[i].gone && taken() === 1, 'con zoom se coge justo el objeto tocado') }
   const f = [(w.w - 26) * 360 / w.w, (w.VY + 24) * 520 / w.h]; ev('pointerdown', 1, ...f); ev('pointerup', 1, ...f);
