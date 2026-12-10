@@ -159,7 +159,7 @@ function generate(p, seed) {
       const rest = tk.slice(1).map(x => cnt[x]), opts = [];
       for (let n = Math.max(lo, c, 1); n <= hi; n++) if (n - c <= X && feasible(X - (n - c), rest, lo, hi)) opts.push(n);
       if (!opts.length) { bad = true; return }
-      const lock = p.locks && !c && r() < p.locks && s.slots.some((b, j) => j !== at && b && !b.lock) ? 1 + (r() < .35) : 0;
+      const lock = p.locks && !c && r() < p.locks && s.slots.some((b, j) => j !== at && b && !b.lock) ? p.lockMin + Math.floor(r() * (p.lockMax - p.lockMin + 1)) : 0;
       s.queue.push({ k: G[g], n: pick(opts), lock });
     };
     begin(st);
@@ -189,17 +189,23 @@ function generate(p, seed) {
 // Curva de dificultad: el mundo decide qué reglas hay; el modo desplaza la dificultad y fija ayudas y márgenes.
 const WORLD_LEN = 30;
 const MECH_AT = { layers: 1, three: 2, lock: 3, like: 4, belt: 5, two: 6, small: 7, timer: 8, all: 9 };
-const MODE_TUNE = { facil: { off: 0, extra: 3, peak: 2, mix: .25, sec: 4.5, cap: 7, small: 6, lay: 0 }, medio: { off: 20, extra: 2, peak: 3, mix: .3, sec: 3.4, cap: 7, small: 5, lay: 0 }, dificil: { off: 45, extra: 1, peak: 3, mix: .45, sec: 2.6, cap: 6, small: 5, lay: 1 } };
+// Los modos se notan en todo: clases a la vez (tm), capas (lay, laydiv), tamaño de caja (lo/hi), bandeja (cap, small),
+// huecos extra, candados (frecuencia y cuántas cajas piden), parecidos (una pareja cada pairDiv clases) y reloj (sec por objeto).
+const MODE_TUNE = {
+  facil: { off: 0, extra: 4, peak: 2, mix: .2, sec: 7, cap: 8, small: 7, lay: 0, laydiv: 400, tm: .7, tmax: 9, box: [3, 3], lockP: .25, lockMin: 1, lockMax: 1, pairDiv: 6 },
+  medio: { off: 20, extra: 2, peak: 3, mix: .3, sec: 3.4, cap: 7, small: 6, lay: 0, laydiv: 160, tm: 1, tmax: 12, box: [3, 4], lockP: .3, lockMin: 1, lockMax: 2, pairDiv: 4 },
+  dificil: { off: 45, extra: 1, peak: 4, mix: .55, sec: 2.2, cap: 6, small: 5, lay: 1, laydiv: 120, tm: 1.25, tmax: 14, box: [4, 4], lockP: .4, lockMin: 2, lockMax: 3, pairDiv: 2.5 } };
 function levelSpec(l, mode = 'facil') {
   const M = MODE_TUNE[mode] || MODE_TUNE.facil, w = Math.floor((l - 1) / WORLD_LEN), boss = (l - 1) % WORLD_LEN === WORLD_LEN - 1, d = l + M.off;
   const has = m => w >= MECH_AT[m];
   // cada regla sale siempre en su mundo y desde «todo junto»; en los mundos de después, uno de cada tres niveles
   const on = m => has(m) && (w === MECH_AT[m] || w >= MECH_AT.all || boss || (l * 7 + MECH_AT[m]) % 3 === 0);
   const n = Math.min(boss ? 140 : 120, 18 + Math.floor(d / 2.3) + (boss ? 15 : 0)), cap = on('small') ? M.small : M.cap;
-  // al principio todas las cajas son de 3: el montón, múltiplo de 3
-  return { n: d < 12 ? n - n % 3 : n, cap, slots: has('three') ? 3 : 2, layers: Math.min(5, (has('layers') ? 3 + M.lay : 2) + Math.floor(d / 160) + (boss && has('layers') ? 1 : 0)),
-    types: Math.min(14, (has('three') ? 5 : 3) + Math.floor(d / 18)), D: Math.max(2.9, 4 - d / 110), lo: 3, hi: d < 12 ? 3 : 4,
-    peak: Math.min(cap - 2, M.peak), mix: M.mix, locks: on('lock') ? .3 : 0, like: on('like'), belt: on('belt') ? Math.min(14, 6 + Math.floor(d / 50)) : 0,
+  // si todas las cajas son del mismo tamaño, el montón es múltiplo de ese tamaño
+  const lo = M.box[0], hi = d < 12 ? lo : M.box[1];
+  return { n: lo === hi ? n - n % lo : n, cap, slots: has('three') ? 3 : 2, layers: Math.min(6, (has('layers') ? 3 + M.lay : 2) + Math.floor(d / M.laydiv) + (boss && has('layers') ? 1 : 0)),
+    types: Math.min(M.tmax, Math.max(3, Math.round(((has('three') ? 5 : 3) + d / 18) * M.tm))), D: Math.max(2.9, 4 - d / 110), lo, hi,
+    peak: Math.min(cap - 2, M.peak), mix: M.mix, locks: on('lock') ? M.lockP : 0, lockMin: M.lockMin, lockMax: M.lockMax, pairDiv: M.pairDiv, like: on('like'), belt: on('belt') ? Math.min(14, 6 + Math.floor(d / 50)) : 0,
     two: on('two'), timer: on('timer'), extra: M.extra, sec: M.sec, world: w, boss, room: roomOf(l) };
 }
 // La estancia cambia en cada nivel. La del mundo (la de la historia) sale al empezarlo, en los niveles 11 y 21 y en el jefe;
@@ -226,7 +232,7 @@ function kindsOf(l, mode) {
     let pool = [...Array(KINDS).keys()].filter(k => !prev.has(k)).sort((a, b) => last[a] + jit[a] - last[b] - jit[b]);
     const ok = pool.filter(k => cnt[k] < 2); if (ok.length >= n + 10) pool = ok;
     const got = [];
-    if (sp.like) for (const k of pool) { if (got.length + 2 > Math.min(n, 2 * Math.ceil(n / 4))) break;
+    if (sp.like) for (const k of pool) { if (got.length + 2 > Math.min(n, 2 * Math.ceil(n / sp.pairDiv))) break;
       const m = !got.includes(k) && mates[k].find(o => pool.includes(o) && !got.includes(o)); if (m !== undefined && m !== false) got.push(k, m) }
     for (const k of pool) { if (got.length >= n) break; if (!got.includes(k) && !got.some(o => mates[k].includes(o))) got.push(k) }
     for (const k of pool) { if (got.length >= n) break; if (!got.includes(k)) got.push(k) }

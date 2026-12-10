@@ -436,8 +436,8 @@ function finish(res, before) {
   draw(-1, fresh); hud();
   if (res.done) { S.sfx('clear'); S.stat('baskets', res.done) }
   if (res.jumped) { S.sfx('pop'); S.tip(res.jumped === 1 ? 'Lo que esperaba en la bandeja ha saltado a su caja.' : `${res.jumped} cosas de la bandeja han saltado a su caja.`) }
-  else if (!res.win && !res.lose && st.cap - st.tray.length === 1) S.tip('¡Solo queda un hueco en la bandeja! Coge lo que piden las cajas' + (extras ? ' o pulsa «Hueco extra».' : '.'));
-  else if (st.slots.some(b => b && b.lock) && !told.lock) { told.lock = 1; S.tip('La caja del candado se abre cuando llenes las cajas que indica. Lo que cojas para ella espera en la bandeja.') }
+  else if (!res.win && !res.lose && st.cap - st.tray.length === 1) S.tip('¡Queda un solo hueco en la bandeja!' + (extras ? ' Puedes usar «Hueco extra».' : ''));
+  else if (st.slots.some(b => b && b.lock) && !told.lock) { told.lock = 1; S.tip('El candado se abre al llenar las cajas que indica.') }
   if (res.lose) { S.sfx('bump'); S.shake();
     return S.end(false, { why: 'full', title: '¡Bandeja llena!', sub: `Se llenaron los ${st.cap} huecos. Antes de tocar, mira qué piden las cajas y coge eso primero; deja para luego lo que aún no pide ninguna caja` + (extras ? ', y usa «Hueco extra» cuando quede uno libre.' : '.') }) }
   if (res.win) { const ok = Math.max(cap0 - 3, st.peak), stars = Math.max(1, (st.maxFill <= ok ? 3 : st.maxFill <= ok + 1 ? 2 : 1) - (usedExtra ? 1 : 0));
@@ -447,7 +447,7 @@ function tapItem(i) {
   if (S.done || over || !st.items[i] || st.items[i].gone) return;
   const t = st.items[i];
   if (!canTap(st, i)) { S.sfx('soft'); S.buzz(20);
-    if (!told.cov) { told.cov = 1; S.tip(t.belt >= 0 ? 'Ese aún no ha llegado: coge antes los de delante de la cinta.' : 'Está debajo de otro (por eso se ve oscuro): quita primero lo de encima.') } return }
+    if (!told.cov) { told.cov = 1; S.tip(t.belt >= 0 ? 'Aún no ha llegado: coge antes los de delante.' : 'Lo oscuro está tapado: quita primero lo de encima.') } return }
   const [x, y] = posOf(i), from = [C.tx + x * C.k, C.ty + y * C.k], fs = sizeOf(i) * C.k, before = st.slots.slice(), old = st.slots.map(b => b && { ...b }), k = st.tray.length;
   if (t.belt >= 0) slide = { r: beltRank(st, i), d: st.room.RW / st.bw };
   const res = tap(st, i);
@@ -470,8 +470,8 @@ function extra() {
 return {
   key: 'ordena', title: 'La Casa Patas Arriba', logo: 'La Casa<br>Patas Arriba', tagline: 'Ordena el montón de la Casa del Almendro',
   worldLen: WORLD_LEN, dailyLevel: 140,
-  firstTip: 'Toca en el montón lo que piden las cajas de arriba y volará a su caja; lo demás espera en la bandeja (si se llena, pierdes). Ganas al vaciar el montón.',
-  modeInfo: { facil: '3 huecos extra · bandeja de 7', medio: '2 huecos extra · bandeja de 7', dificil: '1 hueco extra · bandeja de 6' },
+  firstTip: 'Toca lo que piden las cajas. Lo demás espera en la bandeja: si se llena, pierdes.',
+  modeInfo: { facil: 'bandeja de 8 · 4 huecos extra · cajas de 3', medio: 'bandeja de 7 · 2 huecos extra', dificil: 'bandeja de 6 · 1 hueco extra · cajas de 4' },
   actionLabel: 'Hueco extra', actionIcon: '<rect x="3" y="7" width="18" height="12" rx="3"/><path d="M12 10v6M9 13h6"/>',
   stats: [{ key: 'items', label: 'objetos ordenados' }, { key: 'baskets', label: 'cajas llenadas' }],
   medals: [
@@ -508,7 +508,7 @@ return {
       const g = mk('zhint'), y = L.h - 58;
       g.innerHTML = `<rect x="${n2(L.w / 2 - 130)}" y="${n2(y)}" width="260" height="46" rx="23"/><text x="${n2(L.w / 2)}" y="${n2(y + 20)}" text-anchor="middle">Pellizca para acercar o alejar</text><text x="${n2(L.w / 2)}" y="${n2(y + 37)}" text-anchor="middle">· arrastra para moverte ·</text>`;
       svgEl.append(g) }
-    return { seconds: st.seconds, tip: st.spec.belt && ctx.level % 30 > 3 ? 'Abajo hay una cinta: de ella solo se cogen los que han llegado; los de detrás van avanzando.' : '' };
+    return { seconds: st.seconds, tip: st.spec.belt && ctx.level % 30 > 3 ? 'Cinta: solo se cogen los que han llegado.' : '' };
   },
   action: extra, dbg: () => (st.view = view(), st.svg = svgEl, st.extras = extras, st),
   skin(k) { colors = k.colors; if (st && svgEl) draw() },

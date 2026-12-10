@@ -24,7 +24,7 @@ for (const m of ['facil', 'medio', 'dificil']) for (const l of [...bosses, 330, 
 chk(JSON.stringify(E.makeLevel(77, 'medio', 5).queue) === JSON.stringify(E.makeLevel(77, 'medio', 5).queue), 'nivel reproducible');
 // curva: el montón y los tipos crecen y la bandeja se estrecha
 { const a = E.levelSpec(1), b = E.levelSpec(280, 'dificil');
-  chk(a.n <= 20 && a.types <= 3 && a.slots === 2 && a.cap === 7 && a.layers === 2, 'nivel 1 pequeño: pocos pedidos, dos cajas, bandeja de 7');
+  chk(a.n <= 20 && a.types <= 3 && a.slots === 2 && a.cap === 8 && a.layers === 2, 'nivel 1 pequeño: pocos pedidos, dos cajas, bandeja de 8 en Fácil');
   chk(b.n > 3 * a.n && b.types >= 12 && b.layers >= 4 && b.cap <= 6, 'al final: montón grande, muchas clases, más capas, bandeja justa') }
 
 // tapados: no se tocan; al quitar lo de encima, sí; y lo de encima está más alto y cerca
@@ -48,11 +48,11 @@ for (const [l, m] of [[95, 'medio'], [280, 'dificil']]) { const s = E.makeLevel(
 { let s, res = null;
   for (let seed = 7919; seed < 7960 && !(res && res.lose); seed++) { s = E.makeLevel(40, 'facil', seed); s.cov = s.cov.map(() => []); res = null;
     for (let k = 0; k < 60 && !(res && res.lose); k++) { const i = s.items.findIndex(x => !x.gone && E.fits(s, x.t) < 0 && !s.slots.some(b => b && b.k.includes(x.t))); if (i < 0) break; res = E.tap(s, i) } }
-  chk(res && res.lose && s.tray.length === s.cap && s.cap === 7, 'bandeja llena: se pierde') }
+  chk(res && res.lose && s.tray.length === s.cap && s.cap === 8, 'bandeja llena: se pierde') }
 
 // una regla nueva por mundo
 const lv = (l, m = 'facil') => E.makeLevel(l, m, l * 7919), W = w => w * 30 + 1;
-chk(lv(1).spec.layers === 2 && lv(1).cap === 7 && lv(1).slots.length === 2, 'mundo 1: dos capas, dos cajas, bandeja de 7');
+chk(lv(1).spec.layers === 2 && lv(1).cap === 8 && lv(1).slots.length === 2, 'mundo 1: dos capas, dos cajas, bandeja de 8 en Fácil');
 chk(lv(W(1)).spec.layers >= 3 && Math.max(...lv(W(1)).items.map(t => t.z)) >= 2 && lv(W(0) + 5).spec.layers === 2, 'mundo 2: más capas');
 chk(lv(W(2)).slots.length === 3 && lv(W(1)).slots.length === 2 && lv(W(2)).spec.types > lv(W(1) + 28).spec.types, 'mundo 3: tres cajas y más clases');
 { const s = lv(W(3)); chk(s.queue.some(q => q.lock) && !lv(W(2)).queue.some(q => q.lock), 'mundo 4: cajas con candado');
@@ -75,9 +75,9 @@ chk(lv(W(2)).slots.length === 3 && lv(W(1)).slots.length === 2 && lv(W(2)).spec.
 { const s = lv(W(6)); chk(s.queue.some(q => q.k.length === 2) && !lv(W(5)).queue.some(q => q.k.length === 2), 'mundo 7: cajas de dos objetos');
   chk(s.queue.every(q => s.queue.every(o => !o.k.some(t => q.k.includes(t)) || o.k.join() === q.k.join())), 'mundo 7: parejas fijas (vale cualquier proporción)');
   const b = s.queue.find(q => q.k.length === 2); chk(b && b.k.every(k => s.items.some(x => x.t === k)), 'mundo 7: las dos clases existen') }
-chk(lv(W(7), 'medio').cap === 5 && lv(W(7)).cap === 6 && lv(W(6)).cap === 7, 'mundo 8: bandeja pequeña (5; 6 en Fácil)');
+chk(['facil', 'medio', 'dificil'].every(m => lv(W(7), m).cap === lv(W(6), m).cap - 1), 'mundo 8: la bandeja tiene un hueco menos en todos los modos');
 chk(lv(W(8)).seconds > 0 && !lv(W(7)).seconds, 'mundo 9: reloj');
-{ const s = lv(W(9) + 2, 'medio'); chk(s.cap === 5 && s.seconds && s.queue.some(q => q.lock) && s.items.some(t => t.belt >= 0) && s.queue.some(q => q.k.length === 2) && s.spec.like, 'mundo 10: todo junto') }
+{ const s = lv(W(9) + 2, 'medio'); chk(s.cap === 6 && s.seconds && s.queue.some(q => q.lock) && s.items.some(t => t.belt >= 0) && s.queue.some(q => q.k.length === 2) && s.spec.like, 'mundo 10: todo junto') }
 { const s = lv(2000); chk(s.items.length <= 140, 'sin fin acotado') }
 { const Wd = require('./worlds.js'); chk(Wd.WORLD_DATA.slice(0, 10).every((w, i) => w.news && (i === 0 || w.tip || i === 9)), 'cada mundo cuenta su regla') }
 
@@ -105,11 +105,13 @@ chk(lv(W(8)).seconds > 0 && !lv(W(7)).seconds, 'mundo 9: reloj');
   const days = Array.from({ length: 7 }, (_, k) => E.makeLevel(140, 'medio', 20260101 + k, true));
   chk(new Set(days.map(d => d.room.w)).size >= 3 && new Set(days.map(d => d.kinds.join())).size === 7, 'el reto diario cambia cada día') }
 
-// bot ingenuo, como una jugadora que no conoce la solución: mete lo que piden las cajas y, si no hay, lo que más se repite
-// entre bandeja y objetos libres (prefiere lo que destapa más). Gasta los huecos extra del modo desde el principio.
-// No tiene que ganar siempre: mide cuánto cuesta cada mundo.
-function naive(st, extra = 0) {
-  const s = E.clone(st); s.cap += extra;
+// Dos bots que no conocen la solución, con los huecos extra del modo gastados desde el principio:
+// - lista: mete lo que piden las cajas y, si no hay, lo que más se repite o más destapa;
+// - descuidada: si algo libre va a una caja, coge uno cualquiera de esos; si no, cualquier objeto libre.
+// Los modos tienen que separarse claramente en cada mundo: Fácil ≥ Medio ≥ Difícil con la descuidada (y Fácil al menos
+// 20 puntos por encima de Difícil), y la holgura de la bandeja (huecos + extra − lo que necesita la solución) estrictamente.
+function smart(st) {
+  const s = E.clone(st); s.cap += st.spec.extra;
   for (let guard = 0; guard < 600; guard++) {
     const free = s.items.map((_, i) => i).filter(i => E.canTap(s, i)); if (!free.length) return false;
     const inTray = t => s.tray.filter(j => s.items[j].t === t).length, freeSame = t => free.filter(j => s.items[j].t === t).length;
@@ -121,11 +123,33 @@ function naive(st, extra = 0) {
   }
   return false;
 }
-const rates = {};
-for (const m of ['facil', 'medio', 'dificil']) rates[m] = Array.from({ length: 10 }, (_, w) => { let ok = 0; for (let k = 0; k < 30; k++) { const l = w * 30 + 1 + k; const st = E.makeLevel(l, m, l * 7919); ok += naive(st, st.spec.extra) } return Math.round(ok * 100 / 30) });
-console.log('bot ingenuo (% ganadas gastando los huecos extra del modo, mundos 1-10):'); for (const m in rates) console.log('  ' + m.padEnd(8) + rates[m].map(x => String(x).padStart(4)).join(''));
-chk(rates.facil.every(x => x >= 60), 'Fácil cómodo en todos los mundos (bot ingenuo ≥ 60%)');
-chk(rates.dificil.reduce((a, b) => a + b) < rates.facil.reduce((a, b) => a + b), 'Difícil cuesta más que Fácil');
+function careless(st, seed) {
+  const s = E.clone(st), r = E.rng(seed); s.cap += st.spec.extra;
+  for (let guard = 0; guard < 600; guard++) {
+    const free = s.items.map((_, i) => i).filter(i => E.canTap(s, i)); if (!free.length) return false;
+    const fit = free.filter(i => E.fits(s, s.items[i].t) >= 0), pool = fit.length ? fit : free;
+    const res = E.tap(s, pool[Math.floor(r() * pool.length)]); if (res.win) return true; if (res.lose) return false;
+  }
+  return false;
+}
+const R = {};
+for (const m of ['facil', 'medio', 'dificil']) { R[m] = { smart: [], care: [], slack: [] };
+  for (let w = 0; w < 10; w++) { let a = 0, b = 0, c = 0;
+    for (let k = 0; k < 30; k++) { const l = w * 30 + 1 + k, st = E.makeLevel(l, m, l * 7919); a += smart(st); b += careless(st, l); c += st.cap + st.spec.extra - st.peak }
+    R[m].smart.push(Math.round(a * 100 / 30)); R[m].care.push(Math.round(b * 100 / 30)); R[m].slack.push(+(c / 30).toFixed(1)) } }
+const row = a => a.map(x => String(x).padStart(5)).join('');
+console.log('% de niveles ganados (con los huecos extra del modo) y holgura media de la bandeja, mundos 1-10:');
+for (const [k, t] of [['smart', 'bot listo'], ['care', 'bot descuidado'], ['slack', 'holgura']]) { console.log(' ' + t); for (const m in R) console.log('  ' + m.padEnd(8) + row(R[m][k])) }
+for (let w = 0; w < 10; w++) { const f = R.facil, m = R.medio, d = R.dificil;
+  chk(f.care[w] >= m.care[w] && m.care[w] >= d.care[w] && f.care[w] - d.care[w] >= 20, `mundo ${w + 1}: el bot descuidado ordena los modos (${f.care[w]} / ${m.care[w]} / ${d.care[w]})`);
+  chk(f.slack[w] - m.slack[w] >= 2 && m.slack[w] - d.slack[w] >= 1.5, `mundo ${w + 1}: la holgura de la bandeja ordena los modos (${f.slack[w]} / ${m.slack[w]} / ${d.slack[w]})`);
+  chk(f.smart[w] >= 90, `mundo ${w + 1}: Fácil cómodo para el bot listo (${f.smart[w]} %)`) }
+{ const sp = m => E.levelSpec(W(5) + 3, m);
+  chk(sp('facil').types < sp('medio').types && sp('medio').types < sp('dificil').types, 'más clases a la vez cuanto más difícil');
+  chk(sp('facil').hi === 3 && sp('dificil').lo === 4, 'cajas de 3 en Fácil y de 4 en Difícil');
+  chk(sp('facil').layers < sp('dificil').layers, 'más capas en Difícil');
+  chk(E.makeLevel(W(8), 'facil', 1).seconds / E.makeLevel(W(8), 'facil', 1).items.length > 2 * E.makeLevel(W(8), 'dificil', 1).seconds / E.makeLevel(W(8), 'dificil', 1).items.length, 'reloj holgado en Fácil y justo en Difícil');
+  chk(E.levelSpec(W(3), 'dificil').lockMin >= 2 && E.levelSpec(W(3), 'facil').lockMax === 1, 'candados más exigentes en Difícil') }
 for (let w = 0; w < 10; w++) { const p = E.levelSpec(W(w)); console.log(`mundo ${w + 1}: ${p.n} objetos, ${p.layers} capas, ${p.types} clases, ${p.slots} cajas, bandeja ${p.cap}`,
   p.locks ? 'candados' : '', p.like ? 'parecidos' : '', p.belt ? 'cinta' : '', p.two ? 'cajas dobles' : '', p.timer ? 'reloj' : '') }
 console.log(`${count} niveles ganados por el bot · fallos: ${fails} · generación más lenta: ${worst}ms (${worstAt})`);
